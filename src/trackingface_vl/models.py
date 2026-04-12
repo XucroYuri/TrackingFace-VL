@@ -27,6 +27,21 @@ class BatchDecision:
 
 
 @dataclass(slots=True)
+class EagleItem:
+    item_id: str
+    name: str
+    ext: str
+    width: int
+    height: int
+    tags: list[str]
+    folders: list[str]
+    file_path: str | None = None
+
+    def to_dict(self) -> dict[str, object]:
+        return asdict(self)
+
+
+@dataclass(slots=True)
 class WatermarkFinding:
     status: str
     crop_bounds: dict[str, int] | None
