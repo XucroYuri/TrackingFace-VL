@@ -20,3 +20,22 @@ def summarize_records(records: list[AnalysisRecord]) -> dict[str, object]:
         "total": len(records),
         "decisions": dict(decisions),
     }
+
+
+def write_run_manifest(
+    path: Path,
+    *,
+    config: dict[str, object],
+    records: list[AnalysisRecord],
+) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    payload = {
+        "config": config,
+        "summary": summarize_records(records),
+        "items": [record.to_dict() for record in records],
+    }
+    path.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
+
+
+def load_run_manifest(path: Path) -> dict[str, object]:
+    return json.loads(path.read_text(encoding="utf-8"))

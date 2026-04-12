@@ -17,3 +17,14 @@ def test_left_edge_crop_removes_marked_corner() -> None:
 
     assert result["meta"]["crop_edge"] == "left"
     assert result["restored"].shape[1] == 88
+
+
+def test_blank_image_does_not_generate_fallback_watermark_boxes() -> None:
+    from trackingface_vl.watermark import detect_corner_watermarks
+
+    image = np.zeros((120, 120, 3), dtype=np.uint8)
+
+    mask, boxes = detect_corner_watermarks(image)
+
+    assert int(mask.sum()) == 0
+    assert boxes == []

@@ -4,6 +4,14 @@ from trackingface_vl.models import AnalysisRecord, BatchDecision
 
 
 def decide_batch_action(record: AnalysisRecord) -> BatchDecision:
+    if record.analysis_error:
+        return BatchDecision(
+            action="needs_review",
+            reason=record.analysis_error,
+            target_folder="Needs Review",
+            tags=["decision:review"],
+        )
+
     tags: list[str] = [
         "person:yes" if record.has_person else "person:no",
         "wm:cropped" if record.watermark.status == "crop" else f"wm:{record.watermark.status}",
@@ -14,7 +22,7 @@ def decide_batch_action(record: AnalysisRecord) -> BatchDecision:
             action="archive_occluded_face",
             reason="face is occluded",
             target_folder="Face Occluded",
-            tags=tags,
+            tags=tags + ["decision:archive"],
         )
     if not record.face.face_visible:
         tags.append("face:not-visible")
@@ -22,7 +30,7 @@ def decide_batch_action(record: AnalysisRecord) -> BatchDecision:
             action="archive_no_visible_face",
             reason="face is not visible",
             target_folder="No Visible Face",
-            tags=tags,
+            tags=tags + ["decision:archive"],
         )
 
     tags.append("face:clear")
@@ -30,5 +38,5 @@ def decide_batch_action(record: AnalysisRecord) -> BatchDecision:
         action="keep_clear_face",
         reason="face is visible",
         target_folder="Clear Face",
-        tags=tags,
+        tags=tags + ["decision:keep"],
     )

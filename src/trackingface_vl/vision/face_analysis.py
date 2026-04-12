@@ -1,11 +1,19 @@
 from __future__ import annotations
 
+import os
+import warnings
 from pathlib import Path
 from typing import Any
 
-import cv2
-
+from trackingface_vl.image_io import read_image
 from trackingface_vl.models import FaceFinding
+
+os.environ.setdefault("NO_ALBUMENTATIONS_UPDATE", "1")
+warnings.filterwarnings(
+    "ignore",
+    message="`estimate` is deprecated since version 0.26",
+    category=FutureWarning,
+)
 
 
 class InsightFaceAnalyzer:
@@ -21,10 +29,7 @@ class InsightFaceAnalyzer:
         return True
 
     def analyze_image(self, image_path: Path) -> FaceFinding:
-        image = cv2.imread(str(image_path))
-        if image is None:
-            raise ValueError(f"Unable to read image at {image_path}")
-
+        image = read_image(image_path)
         faces = self._get_app().get(image)
         if not faces:
             return FaceFinding(face_count=0, face_visible=False, face_occluded=False)
@@ -46,11 +51,37 @@ class InsightFaceAnalyzer:
 
         from insightface.app import FaceAnalysis  # type: ignore
 
-        providers = ["CUDAExecutionProvider", "CPUExecutionProvider"]
+        providers = select_onnx_providers()
         app = FaceAnalysis(name=self.model_name, providers=providers)
-        app.prepare(ctx_id=0, det_size=(640, 640))
+        app.prepare(ctx_id=0 if uses_gpu_provider(providers) else -1, det_size=(640, 640))
         self._app = app
         return self._app
+
+
+def available_onnx_providers() -> list[str]:
+    try:
+        import onnxruntime as ort  # type: ignore
+    except Exception:
+        return ["CPUExecutionProvider"]
+    return list(ort.get_available_providers())
+
+
+def select_onnx_providers(available: list[str] | None = None) -> list[str]:
+    candidates = available or available_onnx_providers()
+    preferred_order = [
+        "DmlExecutionProvider",
+        "CUDAExecutionProvider",
+        "ROCMExecutionProvider",
+        "CoreMLExecutionProvider",
+        "CPUExecutionProvider",
+    ]
+    ordered = [provider for provider in preferred_order if provider in candidates]
+    ordered.extend(provider for provider in candidates if provider not in ordered)
+    return ordered or ["CPUExecutionProvider"]
+
+
+def uses_gpu_provider(providers: list[str]) -> bool:
+    return any(provider != "CPUExecutionProvider" for provider in providers)
 
 
 def _age_to_range(age: Any) -> str | None:
@@ -72,4 +103,3 @@ def _gender_to_label(gender: Any) -> str | None:
     if int(gender) == 0:
         return "female"
     return "male"
-

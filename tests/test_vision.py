@@ -1,11 +1,19 @@
+from trackingface_vl.config import AppConfig
+from trackingface_vl.pipeline import resolve_vlm_backend
 from trackingface_vl.models import FaceFinding
 from trackingface_vl.vision.analyzer import merge_face_findings
+from trackingface_vl.vision.face_analysis import select_onnx_providers, uses_gpu_provider
 from trackingface_vl.vision.ollama_client import extract_json_object
 
 
 def test_extract_json_object_from_markdown_fence() -> None:
     payload = extract_json_object("```json\n{\"face_visible\": true}\n```")
     assert payload["face_visible"] is True
+
+
+def test_extract_json_object_from_surrounding_text() -> None:
+    payload = extract_json_object("assistant\n{\"face_visible\": true, \"face_occluded\": false}\nDone.")
+    assert payload["face_occluded"] is False
 
 
 def test_merge_face_findings_prefers_detector_count_and_vlm_occlusion() -> None:
@@ -32,3 +40,27 @@ def test_merge_face_findings_prefers_detector_count_and_vlm_occlusion() -> None:
     assert merged.face_occluded is True
     assert merged.age_range == "adult"
     assert merged.gender_presentation == "female"
+
+
+def test_select_onnx_providers_prefers_gpu_execution() -> None:
+    providers = select_onnx_providers(["CPUExecutionProvider", "DmlExecutionProvider"])
+
+    assert providers == ["DmlExecutionProvider", "CPUExecutionProvider"]
+    assert uses_gpu_provider(providers) is True
+
+
+def test_resolve_vlm_backend_prefers_transformers_when_gpu_is_available(monkeypatch) -> None:
+    monkeypatch.setattr(
+        "trackingface_vl.pipeline.transformers_backend_state",
+        lambda: {
+            "available": True,
+            "cuda_available": True,
+            "device_count": 1,
+            "device_name": "RTX",
+            "bf16_supported": True,
+        },
+    )
+
+    config = AppConfig()
+
+    assert resolve_vlm_backend(config) == "transformers"

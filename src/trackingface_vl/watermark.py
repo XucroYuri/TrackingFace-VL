@@ -36,7 +36,11 @@ def classify_layout(image: np.ndarray) -> str:
     return "portrait_regular"
 
 
-def detect_corner_watermarks(image: np.ndarray) -> tuple[np.ndarray, list[dict[str, Any]]]:
+def detect_corner_watermarks(
+    image: np.ndarray,
+    *,
+    use_fallback_boxes: bool = False,
+) -> tuple[np.ndarray, list[dict[str, Any]]]:
     height, width = image.shape[:2]
     mask = np.zeros((height, width), dtype=np.uint8)
     boxes: list[dict[str, Any]] = []
@@ -67,9 +71,10 @@ def detect_corner_watermarks(image: np.ndarray) -> tuple[np.ndarray, list[dict[s
                 boxes.append({"region": spec.name, "x1": ax1, "y1": ay1, "x2": ax2, "y2": ay2})
             continue
 
-        fx1, fy1, fx2, fy2 = _resolve_relative_box(spec.fallback, width, height)
-        mask[fy1:fy2, fx1:fx2] = 255
-        boxes.append({"region": spec.name, "x1": fx1, "y1": fy1, "x2": fx2, "y2": fy2})
+        if use_fallback_boxes:
+            fx1, fy1, fx2, fy2 = _resolve_relative_box(spec.fallback, width, height)
+            mask[fy1:fy2, fx1:fx2] = 255
+            boxes.append({"region": spec.name, "x1": fx1, "y1": fy1, "x2": fx2, "y2": fy2})
 
     mask = cv2.dilate(mask, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (3, 3)), iterations=1)
     return mask, boxes

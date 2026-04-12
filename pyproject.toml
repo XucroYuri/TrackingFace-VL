@@ -9,10 +9,18 @@ description = "Local-first Eagle image analysis and organization pipeline."
 readme = "README.md"
 requires-python = ">=3.12,<3.13"
 dependencies = [
+  "accelerate>=1.10,<2",
+  "insightface>=0.7.3,<1",
   "numpy>=2.1,<3",
+  "num2words>=0.5.14,<1",
+  "onnxruntime>=1.24,<2; platform_system != 'Windows'",
+  "onnxruntime-directml>=1.24,<2; platform_system == 'Windows'",
   "opencv-python-headless>=4.10,<5",
   "Pillow>=10.4,<11",
+  "python-certifi-win32>=1.6,<2; platform_system == 'Windows'",
   "requests>=2.32,<3",
+  "sentencepiece>=0.2,<1",
+  "transformers>=4.57,<5",
   "typer>=0.12,<1",
 ]
 
@@ -27,4 +35,3 @@ trackingface-vl = "trackingface_vl.cli:app"
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 pythonpath = ["src"]
-

@@ -61,16 +61,28 @@ class AnalysisRecord:
     has_person: bool
     content_summary: str
     body_description: str
+    item_name: str | None = None
+    source_folder_ids: list[str] = field(default_factory=list)
     decision: str | None = None
+    target_folder: str | None = None
+    tags: list[str] = field(default_factory=list)
+    annotation: str | None = None
+    analysis_error: str | None = None
 
     def to_dict(self) -> dict[str, object]:
         return {
             "item_id": self.item_id,
+            "item_name": self.item_name,
             "file_path": self.file_path,
             "watermark": self.watermark.to_dict(),
             "face": self.face.to_dict(),
             "has_person": self.has_person,
             "content_summary": self.content_summary,
             "body_description": self.body_description,
+            "source_folder_ids": list(self.source_folder_ids),
             "decision": self.decision,
+            "target_folder": self.target_folder,
+            "tags": list(self.tags),
+            "annotation": self.annotation,
+            "analysis_error": self.analysis_error,
         }

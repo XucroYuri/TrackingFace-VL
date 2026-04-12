@@ -49,3 +49,28 @@ def test_clear_face_is_kept() -> None:
     assert decision.target_folder == "Clear Face"
     assert "wm:cropped" in decision.tags
     assert "face:clear" in decision.tags
+
+
+def test_analysis_error_routes_to_review() -> None:
+    record = AnalysisRecord(
+        item_id="item-3",
+        file_path="demo-3.jpg",
+        watermark=WatermarkFinding(status="none", crop_bounds=None),
+        face=FaceFinding(
+            face_count=0,
+            face_visible=False,
+            face_occluded=False,
+            age_range=None,
+            gender_presentation=None,
+        ),
+        has_person=False,
+        content_summary="",
+        body_description="",
+        analysis_error="ollama unavailable",
+    )
+
+    decision = decide_batch_action(record)
+
+    assert decision.action == "needs_review"
+    assert decision.target_folder == "Needs Review"
+    assert "decision:review" in decision.tags
