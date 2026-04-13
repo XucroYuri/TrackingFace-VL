@@ -1,14 +1,14 @@
 from __future__ import annotations
 
 import importlib.util
+import json
+import subprocess
+import sys
 from typing import Any
 
 import requests
 
 from trackingface_vl.config import AppConfig
-from trackingface_vl.pipeline import resolve_vlm_backend
-from trackingface_vl.vision.face_analysis import available_onnx_providers, select_onnx_providers
-from trackingface_vl.vision.transformers_client import transformers_backend_state
 
 
 def build_doctor_report(config: AppConfig | None = None) -> list[str]:
@@ -65,22 +65,96 @@ def _probe_insightface() -> str:
 
 def _probe_onnxruntime() -> str:
     try:
-        available = available_onnx_providers()
-        selected = select_onnx_providers(available)
+        probe = subprocess.run(
+            [
+                sys.executable,
+                "-c",
+                (
+                    "import json, onnxruntime as ort; "
+                    "preferred=['DmlExecutionProvider','CUDAExecutionProvider','ROCMExecutionProvider','CoreMLExecutionProvider','CPUExecutionProvider']; "
+                    "available=list(ort.get_available_providers()); "
+                    "selected=[provider for provider in preferred if provider in available] + [provider for provider in available if provider not in preferred]; "
+                    "print(json.dumps({'available': available, 'selected': selected or ['CPUExecutionProvider']}))"
+                ),
+            ],
+            capture_output=True,
+            text=True,
+            timeout=5,
+            check=False,
+        )
+    except subprocess.TimeoutExpired:
+        return "ONNX Runtime: unavailable (provider probe timed out)"
+    except Exception as exc:
+        return f"ONNX Runtime: unavailable ({exc})"
+
+    if probe.returncode != 0:
+        detail = (probe.stderr or probe.stdout or "probe failed").strip()
+        return f"ONNX Runtime: unavailable ({detail})"
+
+    try:
+        payload = json.loads(probe.stdout)
+        available = payload["available"]
+        selected = payload["selected"]
+    except Exception as exc:
+        return f"ONNX Runtime: unavailable ({exc})"
+
+    try:
         return f"ONNX Runtime: ready (available={available}, selected={selected})"
     except Exception as exc:
         return f"ONNX Runtime: unavailable ({exc})"
 
 
 def _probe_transformers(config: AppConfig) -> str:
-    state = transformers_backend_state()
-    if not state.get("available"):
-        return f"Transformers VLM: unavailable ({state.get('reason', 'unknown error')})"
+    try:
+        probe = subprocess.run(
+            [
+                sys.executable,
+                "-c",
+                (
+                    "import json; "
+                    "import torch; "
+                    "payload = {"
+                    "'available': True, "
+                    "'cuda_available': bool(torch.cuda.is_available()), "
+                    "'device_name': torch.cuda.get_device_name(0) if torch.cuda.is_available() else None, "
+                    "'bf16_supported': bool(torch.cuda.is_bf16_supported()) if torch.cuda.is_available() else False"
+                    "}; "
+                    "print(json.dumps(payload))"
+                ),
+            ],
+            capture_output=True,
+            text=True,
+            timeout=5,
+            check=False,
+        )
+    except subprocess.TimeoutExpired:
+        return "Transformers VLM: unavailable (backend probe timed out)"
+    except Exception as exc:
+        return f"Transformers VLM: unavailable ({exc})"
 
-    backend = resolve_vlm_backend(config)
+    if probe.returncode != 0:
+        detail = (probe.stderr or probe.stdout or "probe failed").strip()
+        return f"Transformers VLM: unavailable ({detail})"
+
+    try:
+        state = json.loads(probe.stdout)
+    except Exception as exc:
+        return f"Transformers VLM: unavailable ({exc})"
+
+    if not state.get("available"):
+        return "Transformers VLM: unavailable (probe returned unavailable)"
+
+    backend = _resolve_report_backend(config, state)
     if state.get("cuda_available"):
         return (
             "Transformers VLM: ready "
             f"(backend={backend}, device={state.get('device_name')}, bf16={state.get('bf16_supported')}, endpoint={config.transformers_endpoint})"
         )
     return f"Transformers VLM: CPU-only (backend={backend})"
+
+
+def _resolve_report_backend(config: AppConfig, state: dict[str, Any]) -> str:
+    backend = config.vlm_backend.strip().lower()
+    if backend in {"transformers", "ollama"}:
+        return backend
+    return "transformers" if state.get("cuda_available") else "ollama"
