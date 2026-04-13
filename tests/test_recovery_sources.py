@@ -106,10 +106,64 @@ def test_build_recovery_map_adds_dimension_safety_for_unique_match(tmp_path: Pat
     item = recovery_map["items"][0]
     candidate = item["source_candidates"][0]
     assert item["match_status"] == "unique_match"
+    assert item["match_strategy"] == "exact_file_name"
     assert item["restore_safety"] == "safe"
     assert item["restore_reason"] == "same_width_taller_source"
     assert item["target_dimensions"] == {"width": 80, "height": 70}
     assert candidate["dimensions"] == {"width": 80, "height": 90}
+
+
+def test_build_recovery_map_prefers_same_folder_candidate_for_ambiguous_name(tmp_path: Path) -> None:
+    incident_report_path = tmp_path / "incident-report.json"
+    damaged_path = tmp_path / "damaged" / "048.jpg"
+    _write_image(damaged_path, size=(80, 70))
+    _write_incident_report(
+        incident_report_path,
+        file_name="048.jpg",
+        file_path=str(damaged_path),
+    )
+    incident_report = json.loads(incident_report_path.read_text(encoding="utf-8"))
+    incident_report["folders"][0]["folder_name"] = "Target Folder"
+
+    preferred_root = tmp_path / "preferred" / "Target Folder"
+    other_root = tmp_path / "other" / "Elsewhere"
+    _write_image(preferred_root / "048.jpg", size=(80, 90))
+    _write_image(other_root / "048.jpg", size=(80, 90))
+
+    source_index = index_source_roots([tmp_path / "preferred", tmp_path / "other"])
+    recovery_map = build_recovery_map(incident_report=incident_report, source_index=source_index)
+
+    item = recovery_map["items"][0]
+    assert item["match_status"] == "unique_match"
+    assert item["match_strategy"] == "folder_name_candidate"
+    assert len(item["source_candidates"]) == 1
+    assert Path(item["source_candidates"][0]["path"]).parent.name == "Target Folder"
+
+
+def test_build_recovery_map_recovers_missing_by_folder_tail_token(tmp_path: Path) -> None:
+    incident_report_path = tmp_path / "incident-report.json"
+    damaged_path = tmp_path / "damaged" / "Target Folder 0042 1234567890.jpg"
+    _write_image(damaged_path, size=(80, 70))
+    _write_incident_report(
+        incident_report_path,
+        file_name=damaged_path.name,
+        file_path=str(damaged_path),
+    )
+    incident_report = json.loads(incident_report_path.read_text(encoding="utf-8"))
+    incident_report["folders"][0]["folder_name"] = "Target Folder"
+
+    source_root = tmp_path / "source" / "Target Folder"
+    _write_image(source_root / "0043-Target-Folder-0042-1234567890.jpg", size=(80, 90))
+
+    source_index = index_source_roots([tmp_path / "source"])
+    recovery_map = build_recovery_map(incident_report=incident_report, source_index=source_index)
+
+    item = recovery_map["items"][0]
+    assert item["match_status"] == "unique_match"
+    assert item["match_strategy"] == "folder_tail_token"
+    assert len(item["source_candidates"]) == 1
+    assert item["restore_safety"] == "safe"
+    assert item["restore_reason"] == "same_width_taller_source"
 
 
 def test_restore_from_recovery_map_executes_copy_updates_metadata_and_backups(tmp_path: Path) -> None:
@@ -137,6 +191,7 @@ def test_restore_from_recovery_map_executes_copy_updates_metadata_and_backups(tm
                         "item_id": "ITEM1",
                         "file_path": str(damaged_path),
                         "match_status": "unique_match",
+                        "match_strategy": "exact_file_name",
                         "restore_safety": "safe",
                         "restore_reason": "same_width_taller_source",
                         "source_candidates": [{"path": str(source_path)}],
@@ -183,6 +238,7 @@ def test_restore_from_recovery_map_skips_unsafe_unique_match_by_default(tmp_path
                         "item_id": "ITEM1",
                         "file_path": str(damaged_path),
                         "match_status": "unique_match",
+                        "match_strategy": "exact_file_name",
                         "restore_safety": "unsafe",
                         "restore_reason": "source_not_larger",
                         "source_candidates": [{"path": str(source_path)}],
@@ -226,6 +282,7 @@ def test_restore_from_recovery_map_deduplicates_same_target_path(tmp_path: Path)
                         "item_id": "ITEM1",
                         "file_path": str(damaged_path),
                         "match_status": "unique_match",
+                        "match_strategy": "exact_file_name",
                         "restore_safety": "safe",
                         "restore_reason": "same_width_taller_source",
                         "source_candidates": [{"path": str(source_path)}],
@@ -234,6 +291,7 @@ def test_restore_from_recovery_map_deduplicates_same_target_path(tmp_path: Path)
                         "item_id": "ITEM1",
                         "file_path": str(damaged_path),
                         "match_status": "unique_match",
+                        "match_strategy": "exact_file_name",
                         "restore_safety": "safe",
                         "restore_reason": "same_width_taller_source",
                         "source_candidates": [{"path": str(source_path)}],

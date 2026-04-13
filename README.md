@@ -188,6 +188,11 @@ Important:
 
 - `restore-assets` restores only safe `unique_match` items from the recovery map
 - safe means the source image has the same width as the damaged Eagle asset and a strictly greater height
+- `recovery-map` now resolves candidates in this order:
+  - exact filename
+  - normalized filename
+  - same-folder candidate disambiguation for duplicate filenames
+  - same-folder tail-token matching for renamed files such as `... 0087 6092391479.jpg`
 - default mode is dry-run; use `--execute` to overwrite the current Eagle asset file
 - before overwriting, the current damaged file is copied into the chosen backup root
 - after restoring, the script refreshes `metadata.json` dimensions and deletes Eagle thumbnail files so they can be regenerated

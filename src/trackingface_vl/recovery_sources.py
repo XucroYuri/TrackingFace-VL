@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import re
 import shutil
 import unicodedata
 from pathlib import Path
@@ -46,6 +47,7 @@ def index_source_roots(source_roots: list[Path]) -> dict[str, Any]:
                     "root": str(root),
                     "file_name": path.name,
                     "normalized_file_name": normalize_file_name(path.name),
+                    "parent_folder_name": path.parent.name,
                     "suffix": path.suffix.lower(),
                     "size_bytes": path.stat().st_size,
                 }
@@ -60,11 +62,13 @@ def index_source_roots(source_roots: list[Path]) -> dict[str, Any]:
 def build_recovery_map(*, incident_report: dict[str, Any], source_index: dict[str, Any]) -> dict[str, Any]:
     exact_lookup: dict[str, list[dict[str, Any]]] = {}
     normalized_lookup: dict[str, list[dict[str, Any]]] = {}
+    folder_lookup: dict[str, list[dict[str, Any]]] = {}
     for entry in source_index.get("entries", []):
         if not isinstance(entry, dict):
             continue
         exact_lookup.setdefault(str(entry.get("file_name", "")).lower(), []).append(entry)
         normalized_lookup.setdefault(str(entry.get("normalized_file_name", "")), []).append(entry)
+        folder_lookup.setdefault(_entry_parent_folder_name(entry), []).append(entry)
 
     items: list[dict[str, Any]] = []
     unique_matches = 0
@@ -81,10 +85,15 @@ def build_recovery_map(*, incident_report: dict[str, Any], source_index: dict[st
                 continue
             file_path = Path(str(incident.get("file_path") or ""))
             file_name = file_path.name
+            folder_name = str(folder.get("folder_name") or "")
             target_dimensions = get_image_dimensions(file_path)
-            candidates = exact_lookup.get(file_name.lower(), [])
-            if not candidates:
-                candidates = normalized_lookup.get(normalize_file_name(file_name), [])
+            candidates, match_strategy = _resolve_source_candidates(
+                file_name=file_name,
+                folder_name=folder_name,
+                exact_lookup=exact_lookup,
+                normalized_lookup=normalized_lookup,
+                folder_lookup=folder_lookup,
+            )
 
             if len(candidates) == 1:
                 match_status = "unique_match"
@@ -118,6 +127,7 @@ def build_recovery_map(*, incident_report: dict[str, Any], source_index: dict[st
                     "file_path": str(file_path),
                     "incident_types": list(incident.get("incident_types") or []),
                     "match_status": match_status,
+                    "match_strategy": match_strategy,
                     "target_dimensions": target_dimensions,
                     "restore_safety": restore_safety,
                     "restore_reason": restore_reason,
@@ -331,11 +341,73 @@ def _build_candidate_payload(candidate: dict[str, Any], target_path: Path) -> di
         "path": str(source_path),
         "root": str(candidate.get("root") or ""),
         "file_name": str(candidate.get("file_name") or ""),
+        "parent_folder_name": _entry_parent_folder_name(candidate),
         "size_bytes": int(candidate.get("size_bytes") or 0),
         "dimensions": source_dimensions,
         "restore_safety": restore_safety,
         "restore_reason": restore_reason,
     }
+
+
+def _entry_parent_folder_name(entry: dict[str, Any]) -> str:
+    stored = str(entry.get("parent_folder_name") or "")
+    if stored:
+        return stored
+    path = str(entry.get("path") or "")
+    if not path:
+        return ""
+    return Path(path).parent.name
+
+
+def _resolve_source_candidates(
+    *,
+    file_name: str,
+    folder_name: str,
+    exact_lookup: dict[str, list[dict[str, Any]]],
+    normalized_lookup: dict[str, list[dict[str, Any]]],
+    folder_lookup: dict[str, list[dict[str, Any]]],
+) -> tuple[list[dict[str, Any]], str]:
+    exact_candidates = exact_lookup.get(file_name.lower(), [])
+    if len(exact_candidates) == 1:
+        return exact_candidates, "exact_file_name"
+    if len(exact_candidates) > 1:
+        same_folder = _filter_candidates_by_folder(exact_candidates, folder_name)
+        if len(same_folder) == 1:
+            return same_folder, "folder_name_candidate"
+        return exact_candidates, "multiple_exact_file_name"
+
+    normalized_candidates = normalized_lookup.get(normalize_file_name(file_name), [])
+    if len(normalized_candidates) == 1:
+        return normalized_candidates, "normalized_file_name"
+    if len(normalized_candidates) > 1:
+        same_folder = _filter_candidates_by_folder(normalized_candidates, folder_name)
+        if len(same_folder) == 1:
+            return same_folder, "folder_name_candidate"
+        return normalized_candidates, "multiple_normalized_file_name"
+
+    tail_token = _extract_tail_token(file_name)
+    if tail_token and folder_name:
+        folder_candidates = folder_lookup.get(folder_name, [])
+        token_matches = [entry for entry in folder_candidates if tail_token in Path(str(entry.get("path") or "")).stem]
+        if len(token_matches) == 1:
+            return token_matches, "folder_tail_token"
+        if len(token_matches) > 1:
+            return token_matches, "multiple_folder_tail_token"
+
+    return [], "missing_source"
+
+
+def _filter_candidates_by_folder(candidates: list[dict[str, Any]], folder_name: str) -> list[dict[str, Any]]:
+    if not folder_name:
+        return []
+    return [candidate for candidate in candidates if _entry_parent_folder_name(candidate) == folder_name]
+
+
+def _extract_tail_token(file_name: str) -> str | None:
+    matches = re.findall(r"(\d{8,})", Path(file_name).stem)
+    if not matches:
+        return None
+    return matches[-1]
 
 
 def _write_json(path: Path, payload: dict[str, Any]) -> None:
