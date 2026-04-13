@@ -22,7 +22,12 @@ from trackingface_vl.vision.transformers_client import (
     should_prefer_transformers_backend,
     transformers_backend_state,
 )
-from trackingface_vl.watermark import classify_watermark_action, crop_image_to_remove_corner_watermark, detect_corner_watermarks
+from trackingface_vl.watermark import (
+    classify_watermark_action,
+    crop_bounds_are_safe,
+    crop_image_to_remove_corner_watermark,
+    detect_corner_watermarks,
+)
 
 
 def build_eagle_client(config: AppConfig) -> EagleClient:
@@ -147,6 +152,8 @@ def analyze_single_item(
     if watermark_status == "crop":
         crop_result = crop_image_to_remove_corner_watermark(image, corner_mask, boxes=corner_boxes)
         crop_bounds = crop_result["meta"]["crop_bounds"]
+        if not crop_bounds:
+            watermark_status = "none"
     base_record.watermark = WatermarkFinding(
         status=watermark_status,
         crop_bounds=crop_bounds,
@@ -269,6 +276,8 @@ def apply_crop_to_asset(file_path: Path, crop_bounds: dict[str, Any]) -> None:
     if current_width == expected_width and current_height == expected_height:
         cropped = image.copy()
     else:
+        if not crop_bounds_are_safe(width=current_width, height=current_height, crop_bounds=crop_bounds):
+            return
         if current_width < x2 or current_height < y2:
             raise ValueError(f"Crop bounds no longer match source image dimensions for {file_path}")
         cropped = image[y1:y2, x1:x2]
@@ -303,6 +312,8 @@ def _apply_cleanup_crop(image: np.ndarray) -> np.ndarray:
     crop_bounds = crop_result.get("meta", {}).get("crop_bounds")
     cleaned = crop_result["restored"]
     if not crop_bounds or cleaned.size == 0:
+        return image
+    if not crop_bounds_are_safe(width=image.shape[1], height=image.shape[0], crop_bounds=crop_bounds):
         return image
 
     retained_width_ratio = cleaned.shape[1] / float(max(1, image.shape[1]))

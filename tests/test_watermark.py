@@ -34,28 +34,52 @@ def test_blank_image_does_not_generate_fallback_watermark_boxes() -> None:
     assert boxes == []
 
 
-def test_crop_can_remove_top_and_bottom_edges_together() -> None:
+def test_crop_skips_top_only_detection_boxes() -> None:
     image = np.zeros((100, 100, 3), dtype=np.uint8)
     mask = np.zeros((100, 100), dtype=np.uint8)
-    boxes = [
-        {"region": "top_band", "x1": 0, "y1": 0, "x2": 100, "y2": 10},
-        {"region": "bottom_left", "x1": 0, "y1": 90, "x2": 60, "y2": 100},
-    ]
+    boxes = [{"region": "top_band", "x1": 0, "y1": 0, "x2": 100, "y2": 10}]
     mask[0:10, :] = 255
-    mask[90:100, 0:60] = 255
 
     result = crop_image_to_remove_corner_watermark(image, mask, boxes=boxes)
 
-    assert result["meta"]["crop_edge"] == "top+bottom"
-    assert result["meta"]["crop_bounds"] == {"x1": 0, "y1": 10, "x2": 100, "y2": 90}
-    assert result["restored"].shape[:2] == (80, 100)
+    assert result["meta"]["crop_applied"] is False
+    assert result["meta"]["crop_edge"] is None
+    assert result["meta"]["crop_bounds"] is None
+    assert result["restored"].shape[:2] == (100, 100)
 
 
-def test_detect_corner_watermarks_finds_top_band_text() -> None:
+def test_detect_corner_watermarks_ignores_top_band_text() -> None:
     image = np.full((180, 240, 3), 40, dtype=np.uint8)
     cv2.putText(image, "XINGYAN", (4, 28), cv2.FONT_HERSHEY_SIMPLEX, 1.0, (255, 255, 255), 2, cv2.LINE_AA)
 
     mask, boxes = detect_corner_watermarks(image)
 
+    assert int(mask.sum()) == 0
+    assert boxes == []
+
+
+def test_crop_can_remove_bottom_edge_boxes_together() -> None:
+    image = np.zeros((100, 100, 3), dtype=np.uint8)
+    mask = np.zeros((100, 100), dtype=np.uint8)
+    boxes = [
+        {"region": "bottom_left", "x1": 0, "y1": 90, "x2": 60, "y2": 100},
+        {"region": "bottom_right", "x1": 70, "y1": 90, "x2": 100, "y2": 100},
+    ]
+    mask[90:100, 0:60] = 255
+    mask[90:100, 70:100] = 255
+
+    result = crop_image_to_remove_corner_watermark(image, mask, boxes=boxes)
+
+    assert result["meta"]["crop_edge"] == "bottom"
+    assert result["meta"]["crop_bounds"] == {"x1": 0, "y1": 0, "x2": 100, "y2": 90}
+    assert result["restored"].shape[:2] == (90, 100)
+
+
+def test_detect_corner_watermarks_finds_bottom_corner_text() -> None:
+    image = np.full((180, 240, 3), 40, dtype=np.uint8)
+    cv2.putText(image, "XINGYAN", (4, 174), cv2.FONT_HERSHEY_SIMPLEX, 1.0, (255, 255, 255), 2, cv2.LINE_AA)
+
+    mask, boxes = detect_corner_watermarks(image)
+
     assert int(mask.sum()) > 0
-    assert any(box["region"] == "top_band" for box in boxes)
+    assert any(box["region"] == "bottom_left" for box in boxes)

@@ -19,13 +19,11 @@ class RoiSpec:
 
 
 PORTRAIT_SPECS = (
-    RoiSpec("top_band", 0.00, 0.00, 1.00, 0.16, 20, (0.00, 0.00, 1.00, 0.14)),
     RoiSpec("bottom_left", 0.00, 0.94, 0.70, 1.00, 24, (0.00, 0.952, 0.68, 1.00)),
     RoiSpec("bottom_right", 0.77, 0.90, 1.00, 1.00, 22, (0.77, 0.92, 1.00, 1.00)),
 )
 
 LANDSCAPE_SPECS = (
-    RoiSpec("top_band", 0.00, 0.00, 1.00, 0.14, 20, (0.00, 0.00, 1.00, 0.12)),
     RoiSpec("bottom_left", 0.00, 0.905, 0.58, 1.00, 24, (0.00, 0.915, 0.52, 1.00)),
     RoiSpec("bottom_right", 0.76, 0.88, 1.00, 1.00, 22, (0.76, 0.89, 1.00, 1.00)),
 )
@@ -98,14 +96,7 @@ def crop_image_to_remove_corner_watermark(
     options: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     if mask is None or not np.any(mask):
-        return {
-            "restored": image.copy(),
-            "meta": {
-                "crop_applied": False,
-                "crop_edge": None,
-                "crop_bounds": None,
-            },
-        }
+        return _build_no_crop_result(image)
 
     resolved_options = dict(options or {})
     height, width = image.shape[:2]
@@ -123,6 +114,8 @@ def crop_image_to_remove_corner_watermark(
         boxes=boxes or [],
         options=resolved_options,
     )
+    if not crop_bounds_are_safe(width=width, height=height, crop_bounds=crop_bounds, options=resolved_options):
+        return _build_no_crop_result(image, source_regions=source_regions)
     crop_x1, crop_y1, crop_x2, crop_y2 = crop_bounds
     cropped = image[crop_y1:crop_y2, crop_x1:crop_x2].copy()
 
@@ -140,6 +133,48 @@ def crop_image_to_remove_corner_watermark(
             "source_regions": source_regions,
         },
     }
+
+
+def crop_bounds_are_safe(
+    *,
+    width: int,
+    height: int,
+    crop_bounds: tuple[int, int, int, int] | dict[str, Any],
+    options: dict[str, Any] | None = None,
+) -> bool:
+    resolved_options = dict(options or {})
+    if isinstance(crop_bounds, dict):
+        try:
+            x1 = int(crop_bounds["x1"])
+            y1 = int(crop_bounds["y1"])
+            x2 = int(crop_bounds["x2"])
+            y2 = int(crop_bounds["y2"])
+        except (KeyError, TypeError, ValueError):
+            return False
+    else:
+        x1, y1, x2, y2 = crop_bounds
+
+    if width <= 0 or height <= 0:
+        return False
+    if x1 < 0 or y1 < 0 or x2 > width or y2 > height or x2 <= x1 or y2 <= y1:
+        return False
+
+    left_ratio = x1 / float(width)
+    top_ratio = y1 / float(height)
+    right_ratio = max(0, width - x2) / float(width)
+    bottom_ratio = max(0, height - y2) / float(height)
+
+    max_top_crop_ratio = float(resolved_options.get("max_top_crop_ratio", 0.0))
+    max_side_crop_ratio = float(resolved_options.get("max_side_crop_ratio", 0.12))
+    max_bottom_crop_ratio = float(resolved_options.get("max_bottom_crop_ratio", 0.12))
+
+    if top_ratio > max_top_crop_ratio:
+        return False
+    if left_ratio > max_side_crop_ratio or right_ratio > max_side_crop_ratio:
+        return False
+    if bottom_ratio > max_bottom_crop_ratio:
+        return False
+    return True
 
 
 def _resolve_relative_box(box: tuple[float, float, float, float], width: int, height: int) -> tuple[int, int, int, int]:
@@ -410,3 +445,15 @@ def _infer_crop_edges(
     if height - y2 <= edge_tolerance:
         inferred.append("bottom")
     return inferred
+
+
+def _build_no_crop_result(image: np.ndarray, *, source_regions: list[str] | None = None) -> dict[str, Any]:
+    return {
+        "restored": image.copy(),
+        "meta": {
+            "crop_applied": False,
+            "crop_edge": None,
+            "crop_bounds": None,
+            "source_regions": list(source_regions or []),
+        },
+    }

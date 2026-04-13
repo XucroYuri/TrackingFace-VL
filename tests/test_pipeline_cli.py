@@ -205,7 +205,7 @@ def test_apply_command_crops_and_refreshes_thumbnail(tmp_path: Path, monkeypatch
                 "file_path": str(image_path),
                 "watermark": {
                     "status": "crop",
-                    "crop_bounds": {"x1": 8, "y1": 6, "x2": 40, "y2": 50},
+                    "crop_bounds": {"x1": 0, "y1": 0, "x2": 64, "y2": 58},
                     "coverage_ratio": 0.1,
                     "centered": False,
                 },
@@ -248,7 +248,7 @@ def test_apply_command_crops_and_refreshes_thumbnail(tmp_path: Path, monkeypatch
 
     assert result.exit_code == 0
     cropped = cv2.imread(str(image_path))
-    assert cropped.shape[:2] == (44, 32)
+    assert cropped.shape[:2] == (58, 64)
     assert calls == [("refresh_thumbnail", "ITEM1")]
 
 
@@ -260,13 +260,15 @@ def test_apply_crop_to_asset_runs_one_cleanup_pass(tmp_path: Path, monkeypatch) 
     cleanup_calls = {"count": 0}
 
     def fake_detect(_image: np.ndarray):
-        return np.ones((_image.shape[0], _image.shape[1]), dtype=np.uint8), [{"region": "top_band", "x1": 0, "y1": 0, "x2": _image.shape[1], "y2": 10}]
+        mask = np.zeros((_image.shape[0], _image.shape[1]), dtype=np.uint8)
+        mask[_image.shape[0] - 10:, :40] = 255
+        return mask, [{"region": "bottom_left", "x1": 0, "y1": _image.shape[0] - 10, "x2": 40, "y2": _image.shape[0]}]
 
     def fake_crop(_image: np.ndarray, _mask: np.ndarray, *, boxes=None, options=None):
         cleanup_calls["count"] += 1
         return {
-            "restored": _image[10:, :].copy(),
-            "meta": {"crop_bounds": {"x1": 0, "y1": 10, "x2": _image.shape[1], "y2": _image.shape[0]}},
+            "restored": _image[:-6, :].copy(),
+            "meta": {"crop_bounds": {"x1": 0, "y1": 0, "x2": _image.shape[1], "y2": _image.shape[0] - 6}},
         }
 
     monkeypatch.setattr("trackingface_vl.pipeline.detect_corner_watermarks", fake_detect)
@@ -275,7 +277,7 @@ def test_apply_crop_to_asset_runs_one_cleanup_pass(tmp_path: Path, monkeypatch) 
     apply_crop_to_asset(image_path, {"x1": 0, "y1": 0, "x2": 64, "y2": 64})
 
     cropped = cv2.imread(str(image_path))
-    assert cropped.shape[:2] == (54, 64)
+    assert cropped.shape[:2] == (58, 64)
     assert cleanup_calls["count"] == 1
 
 
@@ -288,6 +290,17 @@ def test_apply_crop_to_asset_skips_when_image_is_already_tighter_than_manifest(t
 
     unchanged = cv2.imread(str(image_path))
     assert unchanged.shape[:2] == (20, 20)
+
+
+def test_apply_crop_to_asset_skips_top_edge_manifest_crop(tmp_path: Path) -> None:
+    image_path = tmp_path / "demo.jpg"
+    image = np.full((64, 64, 3), 255, dtype=np.uint8)
+    assert cv2.imwrite(str(image_path), image)
+
+    apply_crop_to_asset(image_path, {"x1": 0, "y1": 10, "x2": 64, "y2": 64})
+
+    unchanged = cv2.imread(str(image_path))
+    assert unchanged.shape[:2] == (64, 64)
 
 
 def test_process_tree_command_invokes_tree_processor(tmp_path: Path, monkeypatch) -> None:
