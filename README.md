@@ -197,6 +197,32 @@ Important:
 - before overwriting, the current damaged file is copied into the chosen backup root
 - after restoring, the script refreshes `metadata.json` dimensions and deletes Eagle thumbnail files so they can be regenerated
 
+Build a URL-backed recovery map from unresolved items that still keep an external page URL in Eagle metadata:
+
+```powershell
+.\.venv\Scripts\trackingface-vl.exe network-recovery-map --manual-review-path runtime\runs\character-reference-full-safe\manual-review-queue.json --output-path runtime\runs\character-reference-full-safe\network-recovery-map.json
+```
+
+Restore assets from the network recovery map:
+
+```powershell
+.\.venv\Scripts\trackingface-vl.exe restore-network-assets --network-recovery-map-path runtime\runs\character-reference-full-safe\network-recovery-map.json
+.\.venv\Scripts\trackingface-vl.exe restore-network-assets --network-recovery-map-path runtime\runs\character-reference-full-safe\network-recovery-map.json --backup-root runtime\runs\character-reference-full-safe\network-restore-backups --execute
+```
+
+Important:
+
+- current network recovery support is intentionally narrow and only targets direct image galleries from `goddess247.com`
+- `network-recovery-map` reads Eagle `metadata.json` and uses the stored `url` field as the source page
+- candidate matching is attempted in this order:
+  - tail-token matching for filenames like `... 0006 1820854237.jpg`
+  - sequence matching for filenames like `... 0001.jpg`
+  - first-image cover fallback for filenames like `Folder Name.jpg` or `... (21P).jpg`
+- `restore-network-assets` still enforces the same safety rule before overwrite:
+  - source width must equal the current Eagle asset width
+  - source height must be strictly greater than the current Eagle asset height
+- items without a metadata `url`, or with a page that cannot be mapped safely, remain in manual review
+
 ## Current Defaults
 
 - VLM backend: `auto`

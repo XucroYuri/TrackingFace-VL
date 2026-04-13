@@ -5,6 +5,7 @@ import typer
 from trackingface_vl.config import AppConfig
 from trackingface_vl.doctor import build_doctor_report
 from trackingface_vl.incident_recovery import write_incident_report, write_recovery_queue
+from trackingface_vl.network_recovery import restore_from_network_map, write_network_recovery_map
 from trackingface_vl.pipeline import analyze_eagle_items, apply_manifest
 from trackingface_vl.recovery_sources import restore_from_recovery_map, write_recovery_map, write_source_index
 from trackingface_vl.tree_processor import process_tree
@@ -160,6 +161,48 @@ def restore_assets_command(
     )
     typer.echo(
         "Restore plan "
+        f"planned={result.get('planned', 0)} "
+        f"restored={result.get('restored', 0)} "
+        f"skipped={result.get('skipped', 0)} "
+        f"execute={result.get('execute', False)}"
+    )
+
+
+@app.command("network-recovery-map")
+def network_recovery_map_command(
+    manual_review_path: str = typer.Option(..., "--manual-review-path"),
+    output_path: str | None = typer.Option(None, "--output-path"),
+) -> None:
+    resolved_output = Path(output_path) if output_path else Path(manual_review_path).with_name("network-recovery-map.json")
+    payload = write_network_recovery_map(
+        queue_path=Path(manual_review_path),
+        output_path=resolved_output,
+    )
+    typer.echo(
+        "Network recovery map written "
+        f"with_url={payload.get('summary', {}).get('with_url', 0)} "
+        f"resolved={payload.get('summary', {}).get('resolved', 0)} "
+        f"unresolved={payload.get('summary', {}).get('unresolved', 0)} "
+        f"without_url={payload.get('summary', {}).get('without_url', 0)} "
+        f"path={resolved_output}"
+    )
+
+
+@app.command("restore-network-assets")
+def restore_network_assets_command(
+    network_recovery_map_path: str = typer.Option(..., "--network-recovery-map-path"),
+    backup_root: str | None = typer.Option(None, "--backup-root"),
+    limit: int | None = typer.Option(None, "--limit"),
+    execute: bool = typer.Option(False, "--execute"),
+) -> None:
+    result = restore_from_network_map(
+        network_recovery_map_path=Path(network_recovery_map_path),
+        backup_root=Path(backup_root) if backup_root else None,
+        limit=limit,
+        execute=execute,
+    )
+    typer.echo(
+        "Network restore plan "
         f"planned={result.get('planned', 0)} "
         f"restored={result.get('restored', 0)} "
         f"skipped={result.get('skipped', 0)} "
