@@ -67,6 +67,8 @@ def process_tree_command(
     folder_ids: list[str] | None = typer.Option(None, "--folder-id"),
     limit_folders: int | None = typer.Option(None, "--limit-folders"),
     crop_assets: bool = typer.Option(False, "--crop-assets"),
+    cooldown_seconds: float = typer.Option(0.0, "--cooldown-seconds"),
+    release_resources: bool = typer.Option(True, "--release-resources/--no-release-resources"),
 ) -> None:
     config = AppConfig()
     summary = process_tree(
@@ -76,6 +78,8 @@ def process_tree_command(
         folder_ids=folder_ids,
         limit_folders=limit_folders,
         crop_assets=crop_assets,
+        cooldown_seconds=cooldown_seconds,
+        release_resources=release_resources,
     )
     typer.echo(
         "Processed tree "

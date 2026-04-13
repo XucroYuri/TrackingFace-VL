@@ -1,6 +1,11 @@
+from pathlib import Path
+
+import cv2
+import numpy as np
+
 from trackingface_vl.config import AppConfig
-from trackingface_vl.pipeline import resolve_vlm_backend
-from trackingface_vl.models import FaceFinding
+from trackingface_vl.pipeline import analyze_single_item, resolve_vlm_backend
+from trackingface_vl.models import EagleItem, FaceFinding
 from trackingface_vl.vision.analyzer import merge_face_findings
 from trackingface_vl.vision.face_analysis import select_onnx_providers, uses_gpu_provider
 from trackingface_vl.vision.ollama_client import extract_json_object
@@ -86,3 +91,46 @@ def test_resolve_vlm_backend_prefers_transformers_when_gpu_is_available(monkeypa
     config = AppConfig()
 
     assert resolve_vlm_backend(config) == "transformers"
+
+
+def test_analyze_single_item_skips_vlm_when_detector_confident_clear_face(tmp_path: Path) -> None:
+    image_path = tmp_path / "demo.jpg"
+    image = np.full((64, 64, 3), 255, dtype=np.uint8)
+    assert cv2.imwrite(str(image_path), image)
+    item = EagleItem(
+        item_id="ITEM1",
+        name="demo",
+        ext="jpg",
+        width=64,
+        height=64,
+        tags=[],
+        folders=["ROOT"],
+        file_path=str(image_path),
+    )
+
+    class DummyFaceAnalyzer:
+        def analyze_image(self, path: Path) -> FaceFinding:
+            return FaceFinding(
+                face_count=1,
+                face_visible=True,
+                face_occluded=False,
+                age_range="adult",
+                gender_presentation="female",
+            )
+
+    class CountingVlm:
+        def __init__(self) -> None:
+            self.calls = 0
+
+        def analyze_image(self, path: Path):
+            self.calls += 1
+            return {"has_person": True}
+
+    vlm = CountingVlm()
+
+    record = analyze_single_item(item, face_analyzer=DummyFaceAnalyzer(), vlm_client=vlm)
+
+    assert record.decision == "keep_clear_face"
+    assert record.has_person is True
+    assert record.face.face_visible is True
+    assert vlm.calls == 0

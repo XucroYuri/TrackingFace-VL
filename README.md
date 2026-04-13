@@ -107,6 +107,38 @@ Important:
 .\.venv\Scripts\trackingface-vl.exe apply --manifest-path runtime\runs\session-001\latest.json --crop-assets
 ```
 
+## Process Tree
+
+Run the resumable tree processor against an Eagle folder tree:
+
+```powershell
+.\.venv\Scripts\trackingface-vl.exe process-tree --root-folder-id <EAGLE_FOLDER_ID> --output-root runtime\runs\tree-session --crop-assets
+```
+
+Useful options:
+
+- `--folder-id <EAGLE_FOLDER_ID>` to restrict the run to one or more known folders
+- `--limit-folders <N>` to cap discovery for a validation batch
+- `--cooldown-seconds <SECONDS>` to pause between folders and reduce sustained CPU / VRAM pressure
+- `--release-resources` to run `gc.collect()` and best-effort CUDA cache cleanup after each folder
+
+Recommended low-pressure launch on this machine:
+
+```powershell
+$env:OMP_NUM_THREADS='4'
+$env:MKL_NUM_THREADS='4'
+$env:OPENBLAS_NUM_THREADS='4'
+$env:NUMEXPR_NUM_THREADS='4'
+$env:TOKENIZERS_PARALLELISM='false'
+.\.venv\Scripts\trackingface-vl.exe process-tree --root-folder-id <EAGLE_FOLDER_ID> --output-root runtime\runs\tree-session --crop-assets --cooldown-seconds 3
+```
+
+Runtime output:
+
+- `state.json` with `pending/running/completed/failed` folder status for resume support
+- `folders/<folder-id>/latest.json` per processed Eagle folder
+- destructive cropping applies in place to the original asset when `--crop-assets` is enabled
+
 ## Current Defaults
 
 - VLM backend: `auto`

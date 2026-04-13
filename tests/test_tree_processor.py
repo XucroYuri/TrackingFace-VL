@@ -295,3 +295,47 @@ def test_process_tree_uses_default_client_health_check(tmp_path: Path) -> None:
     )
 
     assert "get_app_info" in calls
+
+
+def test_process_tree_releases_resources_and_cools_down_between_folders(tmp_path: Path) -> None:
+    folder_tree = [
+        {
+            "id": "ROOT",
+            "name": "Character reference",
+            "children": [
+                {"id": "A", "name": "Folder A", "children": []},
+                {"id": "B", "name": "Folder B", "children": []},
+            ],
+        }
+    ]
+    release_calls: list[str] = []
+    sleep_calls: list[float] = []
+
+    class DummyEagleClient:
+        def list_folders(self) -> list[dict]:
+            return folder_tree
+
+        def count_items(self, folder_id: str) -> int:
+            return 1
+
+    def fake_analyze(*, config: AppConfig, output_root: Path, root_folder_id: str | None = None, limit: int | None = None) -> Path:
+        manifest_path = output_root / "latest.json"
+        manifest_path.parent.mkdir(parents=True, exist_ok=True)
+        manifest_path.write_text(json.dumps({"summary": {"total": 1}}), encoding="utf-8")
+        return manifest_path
+
+    process_tree(
+        config=AppConfig(),
+        root_folder_id="ROOT",
+        output_root=tmp_path,
+        eagle_client=DummyEagleClient(),
+        analyze_fn=fake_analyze,
+        apply_fn=lambda **_: {"total": 1},
+        health_check=lambda: None,
+        cooldown_seconds=1.5,
+        release_resources_fn=lambda: release_calls.append("release"),
+        sleep_fn=lambda seconds: sleep_calls.append(seconds),
+    )
+
+    assert release_calls == ["release", "release"]
+    assert sleep_calls == [1.5, 1.5]

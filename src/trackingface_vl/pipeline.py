@@ -159,6 +159,16 @@ def analyze_single_item(
     except Exception:
         detector_face = FaceFinding(face_count=0, face_visible=False, face_occluded=False)
 
+    if detector_face.face_count > 0 and detector_face.face_visible and not detector_face.face_occluded:
+        base_record.face = detector_face
+        base_record.has_person = True
+        decision = decide_batch_action(base_record)
+        base_record.decision = decision.action
+        base_record.target_folder = decision.target_folder
+        base_record.tags = decision.tags
+        base_record.annotation = build_annotation(base_record)
+        return base_record
+
     try:
         vlm_payload = vlm_client.analyze_image(image_path)
     except Exception as exc:

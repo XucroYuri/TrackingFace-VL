@@ -291,7 +291,7 @@ def test_apply_crop_to_asset_skips_when_image_is_already_tighter_than_manifest(t
 
 
 def test_process_tree_command_invokes_tree_processor(tmp_path: Path, monkeypatch) -> None:
-    calls: list[tuple[str, Path, tuple[str, ...], int | None, bool]] = []
+    calls: list[tuple[str, Path, tuple[str, ...], int | None, bool, float, bool]] = []
 
     def fake_process_tree(
         *,
@@ -301,8 +301,10 @@ def test_process_tree_command_invokes_tree_processor(tmp_path: Path, monkeypatch
         folder_ids: list[str] | None = None,
         limit_folders: int | None = None,
         crop_assets: bool = False,
+        cooldown_seconds: float = 0.0,
+        release_resources: bool = True,
     ) -> dict[str, object]:
-        calls.append((root_folder_id, output_root, tuple(folder_ids or []), limit_folders, crop_assets))
+        calls.append((root_folder_id, output_root, tuple(folder_ids or []), limit_folders, crop_assets, cooldown_seconds, release_resources))
         return {"completed": 1}
 
     monkeypatch.setattr("trackingface_vl.cli.process_tree", fake_process_tree)
@@ -321,8 +323,10 @@ def test_process_tree_command_invokes_tree_processor(tmp_path: Path, monkeypatch
             "--limit-folders",
             "2",
             "--crop-assets",
+            "--cooldown-seconds",
+            "3",
         ],
     )
 
     assert result.exit_code == 0
-    assert calls == [("ROOT", tmp_path, ("A",), 2, True)]
+    assert calls == [("ROOT", tmp_path, ("A",), 2, True, 3.0, True)]

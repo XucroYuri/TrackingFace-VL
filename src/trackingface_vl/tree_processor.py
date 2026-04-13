@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import gc
 import time
 from dataclasses import asdict, dataclass
 from pathlib import Path
@@ -98,6 +99,10 @@ def process_tree(
     health_check: Callable[[], None] | None = None,
     health_check_retry_attempts: int = 3,
     health_check_retry_delay_seconds: float = 2.0,
+    cooldown_seconds: float = 0.0,
+    release_resources: bool = True,
+    release_resources_fn: Callable[[], None] | None = None,
+    sleep_fn: Callable[[float], None] = time.sleep,
 ) -> dict[str, object]:
     client = eagle_client or build_eagle_client(config)
     has_processable_items: Callable[[str], bool] | None = None
@@ -121,6 +126,7 @@ def process_tree(
     state = merge_tree_state(state, targets)
     save_tree_state(state_path, state)
     check = health_check or (lambda: _default_health_check(client))
+    release_fn = release_resources_fn or _release_runtime_resources
 
     completed = 0
     failed = 0
@@ -152,12 +158,20 @@ def process_tree(
             entry["error"] = str(exc)
             save_tree_state(state_path, state)
             failed += 1
+            if release_resources:
+                release_fn()
+            if cooldown_seconds > 0:
+                sleep_fn(cooldown_seconds)
             continue
 
         entry["status"] = "completed"
         entry["manifest_path"] = str(manifest_path)
         save_tree_state(state_path, state)
         completed += 1
+        if release_resources:
+            release_fn()
+        if cooldown_seconds > 0:
+            sleep_fn(cooldown_seconds)
 
     return {
         "total": len(targets),
@@ -237,3 +251,18 @@ def _run_health_check(
 def _default_health_check(client: Any) -> None:
     client.get_app_info()
     client.list_folders()
+
+
+def _release_runtime_resources() -> None:
+    gc.collect()
+    try:
+        import torch  # type: ignore
+    except Exception:
+        return
+    try:
+        if torch.cuda.is_available():
+            torch.cuda.empty_cache()
+            if hasattr(torch.cuda, "ipc_collect"):
+                torch.cuda.ipc_collect()
+    except Exception:
+        return
