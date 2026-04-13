@@ -5,6 +5,7 @@ import typer
 from trackingface_vl.config import AppConfig
 from trackingface_vl.doctor import build_doctor_report
 from trackingface_vl.pipeline import analyze_eagle_items, apply_manifest
+from trackingface_vl.tree_processor import process_tree
 
 app = typer.Typer(no_args_is_help=True)
 
@@ -57,3 +58,28 @@ def apply_command(
     config = AppConfig()
     summary = apply_manifest(config=config, manifest_path=Path(manifest_path), crop_assets=crop_assets)
     typer.echo(f"Applied manifest with total={summary.get('total', 0)}")
+
+
+@app.command("process-tree")
+def process_tree_command(
+    root_folder_id: str = typer.Option(..., "--root-folder-id"),
+    output_root: str = typer.Option("runtime/tree-run", "--output-root"),
+    folder_ids: list[str] | None = typer.Option(None, "--folder-id"),
+    limit_folders: int | None = typer.Option(None, "--limit-folders"),
+    crop_assets: bool = typer.Option(False, "--crop-assets"),
+) -> None:
+    config = AppConfig()
+    summary = process_tree(
+        config=config,
+        root_folder_id=root_folder_id,
+        output_root=Path(output_root),
+        folder_ids=folder_ids,
+        limit_folders=limit_folders,
+        crop_assets=crop_assets,
+    )
+    typer.echo(
+        "Processed tree "
+        f"total={summary.get('total', 0)} "
+        f"completed={summary.get('completed', 0)} "
+        f"failed={summary.get('failed', 0)}"
+    )

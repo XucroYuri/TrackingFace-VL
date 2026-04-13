@@ -165,3 +165,33 @@ def test_remove_from_folder_verifies_membership_after_tool_timeout(tmp_path: Pat
     monkeypatch.setattr(EagleClient, "get_item_info", lambda self, item_id: next(states))
 
     client.remove_from_folder(ids=["ITEM1"], folder_id="ROOT")
+
+
+def test_list_folders_uses_native_folder_list(tmp_path: Path, monkeypatch) -> None:
+    library_path = tmp_path / "demo.library"
+    client = EagleClient(base_url="http://localhost:41595", library_path=library_path)
+
+    monkeypatch.setattr(
+        EagleClient,
+        "_get",
+        lambda self, path, params=None: {"status": "success", "data": [{"id": "ROOT", "name": "Character reference", "children": []}]},
+    )
+
+    payload = client.list_folders()
+
+    assert payload == [{"id": "ROOT", "name": "Character reference", "children": []}]
+
+
+def test_count_items_uses_item_count_tool(tmp_path: Path, monkeypatch) -> None:
+    library_path = tmp_path / "demo.library"
+    client = EagleClient(base_url="http://localhost:41595", library_path=library_path)
+
+    monkeypatch.setattr(
+        EagleClient,
+        "call_tool",
+        lambda self, tool, params, **kwargs: {"success": True, "data": {"count": 12}},
+    )
+
+    count = client.count_items("ROOT")
+
+    assert count == 12

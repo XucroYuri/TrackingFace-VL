@@ -288,3 +288,41 @@ def test_apply_crop_to_asset_skips_when_image_is_already_tighter_than_manifest(t
 
     unchanged = cv2.imread(str(image_path))
     assert unchanged.shape[:2] == (20, 20)
+
+
+def test_process_tree_command_invokes_tree_processor(tmp_path: Path, monkeypatch) -> None:
+    calls: list[tuple[str, Path, tuple[str, ...], int | None, bool]] = []
+
+    def fake_process_tree(
+        *,
+        config,
+        root_folder_id: str,
+        output_root: Path,
+        folder_ids: list[str] | None = None,
+        limit_folders: int | None = None,
+        crop_assets: bool = False,
+    ) -> dict[str, object]:
+        calls.append((root_folder_id, output_root, tuple(folder_ids or []), limit_folders, crop_assets))
+        return {"completed": 1}
+
+    monkeypatch.setattr("trackingface_vl.cli.process_tree", fake_process_tree)
+
+    runner = CliRunner()
+    result = runner.invoke(
+        app,
+        [
+            "process-tree",
+            "--root-folder-id",
+            "ROOT",
+            "--output-root",
+            str(tmp_path),
+            "--folder-id",
+            "A",
+            "--limit-folders",
+            "2",
+            "--crop-assets",
+        ],
+    )
+
+    assert result.exit_code == 0
+    assert calls == [("ROOT", tmp_path, ("A",), 2, True)]

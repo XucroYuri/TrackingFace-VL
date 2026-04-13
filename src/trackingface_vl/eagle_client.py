@@ -48,6 +48,14 @@ class EagleClient:
         tool_payload = self.call_tool("get_app_info", {})
         return tool_payload
 
+    def list_folders(self) -> list[dict[str, Any]]:
+        payload = self._get("/api/folder/list")
+        return payload.get("data", [])
+
+    def count_items(self, folder_id: str) -> int:
+        payload = self.call_tool("item_count", {"folders": [folder_id]})
+        return int(payload.get("data", {}).get("count", 0))
+
     def list_items(self, *, limit: int = 100, offset: int = 0, folder_id: str | None = None) -> list[EagleItem]:
         items: list[EagleItem] = []
         current_offset = offset
