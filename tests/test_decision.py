@@ -74,3 +74,27 @@ def test_analysis_error_routes_to_review() -> None:
     assert decision.action == "needs_review"
     assert decision.target_folder == "Needs Review"
     assert "decision:review" in decision.tags
+
+
+def test_heavy_watermark_is_archived() -> None:
+    record = AnalysisRecord(
+        item_id="item-4",
+        file_path="demo-4.jpg",
+        watermark=WatermarkFinding(status="archive", crop_bounds=None, coverage_ratio=0.65),
+        face=FaceFinding(
+            face_count=1,
+            face_visible=True,
+            face_occluded=False,
+            age_range="adult",
+            gender_presentation="female",
+        ),
+        has_person=True,
+        content_summary="portrait",
+        body_description="slim build",
+    )
+
+    decision = decide_batch_action(record)
+
+    assert decision.action == "archive_heavy_watermark"
+    assert decision.target_folder == "No Visible Face"
+    assert "wm:archive" in decision.tags

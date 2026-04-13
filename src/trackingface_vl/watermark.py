@@ -19,11 +19,13 @@ class RoiSpec:
 
 
 PORTRAIT_SPECS = (
+    RoiSpec("top_band", 0.00, 0.00, 1.00, 0.16, 20, (0.00, 0.00, 1.00, 0.14)),
     RoiSpec("bottom_left", 0.00, 0.94, 0.70, 1.00, 24, (0.00, 0.952, 0.68, 1.00)),
     RoiSpec("bottom_right", 0.77, 0.90, 1.00, 1.00, 22, (0.77, 0.92, 1.00, 1.00)),
 )
 
 LANDSCAPE_SPECS = (
+    RoiSpec("top_band", 0.00, 0.00, 1.00, 0.14, 20, (0.00, 0.00, 1.00, 0.12)),
     RoiSpec("bottom_left", 0.00, 0.905, 0.58, 1.00, 24, (0.00, 0.915, 0.52, 1.00)),
     RoiSpec("bottom_right", 0.76, 0.88, 1.00, 1.00, 22, (0.76, 0.89, 1.00, 1.00)),
 )
@@ -60,8 +62,8 @@ def detect_corner_watermarks(
                     box,
                     roi_width=roi_gray.shape[1],
                     roi_height=roi_gray.shape[0],
-                    margin_x=12 if spec.name == "bottom_left" else 8,
-                    margin_y=6,
+                    margin_x=_margin_for_region(spec.name)[0],
+                    margin_y=_margin_for_region(spec.name)[1],
                 )
                 ax1 = x1 + expanded[0]
                 ay1 = y1 + expanded[1]
@@ -84,7 +86,7 @@ def classify_watermark_action(*, coverage_ratio: float, centered: bool, has_boxe
     if not has_boxes:
         return "none"
     if centered or coverage_ratio > 0.5:
-        return "review"
+        return "archive"
     return "crop"
 
 
@@ -118,6 +120,7 @@ def crop_image_to_remove_corner_watermark(
         width=width,
         height=height,
         source_box=source_box,
+        boxes=boxes or [],
         options=resolved_options,
     )
     crop_x1, crop_y1, crop_x2, crop_y2 = crop_bounds
@@ -208,6 +211,14 @@ def _expand_box(
     )
 
 
+def _margin_for_region(region_name: str) -> tuple[int, int]:
+    if region_name == "top_band":
+        return (8, 10)
+    if region_name == "bottom_left":
+        return (12, 6)
+    return (8, 6)
+
+
 def _resolve_crop_source_box(
     *,
     mask: np.ndarray,
@@ -257,8 +268,18 @@ def _choose_crop_bounds(
     width: int,
     height: int,
     source_box: tuple[int, int, int, int],
+    boxes: list[dict[str, Any]],
     options: dict[str, Any],
 ) -> tuple[tuple[int, int, int, int], str]:
+    edge_bounds, edge_label = _choose_multi_edge_crop_bounds(
+        width=width,
+        height=height,
+        boxes=boxes,
+        options=options,
+    )
+    if edge_bounds is not None and edge_label is not None:
+        return edge_bounds, edge_label
+
     x1, y1, x2, y2 = source_box
     edge_tolerance = int(options.get("edge_tolerance", max(8, round(min(width, height) * 0.08))))
     minimum_output_width = max(1, int(options.get("min_output_width", 1)))
@@ -300,3 +321,92 @@ def _choose_crop_bounds(
         raise ValueError("corner crop could not produce a non-empty output")
     _, edge, bounds = min(candidates, key=lambda item: item[0])
     return bounds, edge
+
+
+def _choose_multi_edge_crop_bounds(
+    *,
+    width: int,
+    height: int,
+    boxes: list[dict[str, Any]],
+    options: dict[str, Any],
+) -> tuple[tuple[int, int, int, int] | None, str | None]:
+    if not boxes:
+        return None, None
+
+    crop_left = 0
+    crop_top = 0
+    crop_right = width
+    crop_bottom = height
+    active_edges: list[str] = []
+    edge_tolerance = int(options.get("edge_tolerance", max(8, round(min(width, height) * 0.08))))
+
+    for box in boxes:
+        try:
+            x1 = int(box["x1"])
+            y1 = int(box["y1"])
+            x2 = int(box["x2"])
+            y2 = int(box["y2"])
+        except (KeyError, TypeError, ValueError):
+            continue
+        if x2 <= x1 or y2 <= y1:
+            continue
+
+        edges = _infer_crop_edges(box, width=width, height=height, edge_tolerance=edge_tolerance)
+        for edge in edges:
+            if edge == "left":
+                crop_left = max(crop_left, x2)
+            elif edge == "right":
+                crop_right = min(crop_right, x1)
+            elif edge == "top":
+                crop_top = max(crop_top, y2)
+            elif edge == "bottom":
+                crop_bottom = min(crop_bottom, y1)
+            if edge not in active_edges:
+                active_edges.append(edge)
+
+    minimum_output_width = max(1, int(options.get("min_output_width", 1)))
+    minimum_output_height = max(1, int(options.get("min_output_height", 1)))
+    if crop_right - crop_left < minimum_output_width or crop_bottom - crop_top < minimum_output_height:
+        return None, None
+    if (crop_left, crop_top, crop_right, crop_bottom) == (0, 0, width, height):
+        return None, None
+
+    active_edges.sort(key=("left", "top", "right", "bottom").index)
+    return (crop_left, crop_top, crop_right, crop_bottom), "+".join(active_edges)
+
+
+def _infer_crop_edges(
+    box: dict[str, Any],
+    *,
+    width: int,
+    height: int,
+    edge_tolerance: int,
+) -> list[str]:
+    region = str(box.get("region") or "").strip().lower()
+    if region.startswith("top"):
+        return ["top"]
+    if region.startswith("bottom"):
+        return ["bottom"]
+    if region.startswith("left"):
+        return ["left"]
+    if region.startswith("right"):
+        return ["right"]
+
+    inferred: list[str] = []
+    try:
+        x1 = int(box["x1"])
+        y1 = int(box["y1"])
+        x2 = int(box["x2"])
+        y2 = int(box["y2"])
+    except (KeyError, TypeError, ValueError):
+        return inferred
+
+    if x1 <= edge_tolerance:
+        inferred.append("left")
+    if width - x2 <= edge_tolerance:
+        inferred.append("right")
+    if y1 <= edge_tolerance:
+        inferred.append("top")
+    if height - y2 <= edge_tolerance:
+        inferred.append("bottom")
+    return inferred

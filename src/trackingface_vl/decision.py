@@ -12,6 +12,14 @@ def decide_batch_action(record: AnalysisRecord) -> BatchDecision:
             tags=["decision:review"],
         )
 
+    if record.watermark.status == "archive":
+        return BatchDecision(
+            action="archive_heavy_watermark",
+            reason="watermark coverage is too high",
+            target_folder="No Visible Face",
+            tags=["person:yes" if record.has_person else "person:no", "wm:archive", "decision:archive"],
+        )
+
     tags: list[str] = [
         "person:yes" if record.has_person else "person:no",
         "wm:cropped" if record.watermark.status == "crop" else f"wm:{record.watermark.status}",

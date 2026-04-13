@@ -42,6 +42,28 @@ def test_merge_face_findings_prefers_detector_count_and_vlm_occlusion() -> None:
     assert merged.gender_presentation == "female"
 
 
+def test_merge_face_findings_keeps_detector_visible_when_vlm_says_false() -> None:
+    detector_finding = FaceFinding(
+        face_count=1,
+        face_visible=True,
+        face_occluded=False,
+        age_range="adult",
+        gender_presentation="female",
+    )
+
+    merged = merge_face_findings(
+        detector_finding,
+        {
+            "face_visible": False,
+            "face_occluded": False,
+            "age_range": "adult",
+            "gender_presentation": "female",
+        },
+    )
+
+    assert merged.face_visible is True
+
+
 def test_select_onnx_providers_prefers_gpu_execution() -> None:
     providers = select_onnx_providers(["CPUExecutionProvider", "DmlExecutionProvider"])
 
