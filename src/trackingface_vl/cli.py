@@ -6,6 +6,7 @@ from trackingface_vl.config import AppConfig
 from trackingface_vl.doctor import build_doctor_report
 from trackingface_vl.incident_recovery import write_incident_report, write_recovery_queue
 from trackingface_vl.pipeline import analyze_eagle_items, apply_manifest
+from trackingface_vl.recovery_sources import restore_from_recovery_map, write_recovery_map, write_source_index
 from trackingface_vl.tree_processor import process_tree
 
 app = typer.Typer(no_args_is_help=True)
@@ -102,6 +103,67 @@ def recovery_queue_command(
         f"affected_folders={queue.get('summary', {}).get('affected_completed_folders', 0)} "
         f"affected_items={queue.get('summary', {}).get('affected_items', 0)} "
         f"path={resolved_output}"
+    )
+
+
+@app.command("source-index")
+def source_index_command(
+    source_roots: list[str] = typer.Option(..., "--source-root"),
+    output_path: str = typer.Option(..., "--output-path"),
+) -> None:
+    payload = write_source_index(
+        source_roots=[Path(root) for root in source_roots],
+        output_path=Path(output_path),
+    )
+    typer.echo(
+        "Source index written "
+        f"entries={payload.get('entry_count', 0)} "
+        f"path={output_path}"
+    )
+
+
+@app.command("recovery-map")
+def recovery_map_command(
+    incident_report_path: str = typer.Option(..., "--incident-report-path"),
+    source_roots: list[str] = typer.Option([], "--source-root"),
+    source_index_path: str | None = typer.Option(None, "--source-index-path"),
+    output_path: str | None = typer.Option(None, "--output-path"),
+) -> None:
+    resolved_output = Path(output_path) if output_path else Path(incident_report_path).with_name("recovery-map.json")
+    payload = write_recovery_map(
+        incident_report_path=Path(incident_report_path),
+        output_path=resolved_output,
+        source_roots=[Path(root) for root in source_roots],
+        source_index_path=Path(source_index_path) if source_index_path else None,
+    )
+    typer.echo(
+        "Recovery map written "
+        f"unique={payload.get('summary', {}).get('unique_matches', 0)} "
+        f"ambiguous={payload.get('summary', {}).get('ambiguous_matches', 0)} "
+        f"missing={payload.get('summary', {}).get('missing_matches', 0)} "
+        f"path={resolved_output}"
+    )
+
+
+@app.command("restore-assets")
+def restore_assets_command(
+    recovery_map_path: str = typer.Option(..., "--recovery-map-path"),
+    backup_root: str | None = typer.Option(None, "--backup-root"),
+    limit: int | None = typer.Option(None, "--limit"),
+    execute: bool = typer.Option(False, "--execute"),
+) -> None:
+    result = restore_from_recovery_map(
+        recovery_map_path=Path(recovery_map_path),
+        backup_root=Path(backup_root) if backup_root else None,
+        limit=limit,
+        execute=execute,
+    )
+    typer.echo(
+        "Restore plan "
+        f"planned={result.get('planned', 0)} "
+        f"restored={result.get('restored', 0)} "
+        f"skipped={result.get('skipped', 0)} "
+        f"execute={result.get('execute', False)}"
     )
 
 

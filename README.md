@@ -165,6 +165,33 @@ Important:
   - `pending_safe` for folders that have not been processed yet and can be resumed safely
   - `completed_safe` for completed folders without detected crop incidents
 
+Index candidate source directories for original assets:
+
+```powershell
+.\.venv\Scripts\trackingface-vl.exe source-index --source-root E:\Downloads --source-root F:\Backup --output-path runtime\runs\character-reference-full-safe\source-index.json
+```
+
+Build a recovery mapping from the incident report to source candidates:
+
+```powershell
+.\.venv\Scripts\trackingface-vl.exe recovery-map --incident-report-path runtime\runs\character-reference-full-safe\incident-report.json --source-index-path runtime\runs\character-reference-full-safe\source-index.json --output-path runtime\runs\character-reference-full-safe\recovery-map.json
+```
+
+Preview or execute restoration from a recovery map:
+
+```powershell
+.\.venv\Scripts\trackingface-vl.exe restore-assets --recovery-map-path runtime\runs\character-reference-full-safe\recovery-map.json
+.\.venv\Scripts\trackingface-vl.exe restore-assets --recovery-map-path runtime\runs\character-reference-full-safe\recovery-map.json --backup-root runtime\runs\character-reference-full-safe\restore-backups --execute
+```
+
+Important:
+
+- `restore-assets` restores only safe `unique_match` items from the recovery map
+- safe means the source image has the same width as the damaged Eagle asset and a strictly greater height
+- default mode is dry-run; use `--execute` to overwrite the current Eagle asset file
+- before overwriting, the current damaged file is copied into the chosen backup root
+- after restoring, the script refreshes `metadata.json` dimensions and deletes Eagle thumbnail files so they can be regenerated
+
 ## Current Defaults
 
 - VLM backend: `auto`
