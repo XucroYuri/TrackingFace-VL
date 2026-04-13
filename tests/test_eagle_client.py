@@ -1,5 +1,7 @@
 from pathlib import Path
 
+import requests
+
 from trackingface_vl.eagle_client import EagleClient
 
 
@@ -71,3 +73,95 @@ def test_list_items_paginates_until_image_results_are_collected(tmp_path: Path, 
 
     assert len(items) == 1
     assert items[0].item_id == "IMAGE1"
+
+
+def test_ensure_child_folder_uses_native_folder_list(tmp_path: Path, monkeypatch) -> None:
+    library_path = tmp_path / "demo.library"
+    client = EagleClient(base_url="http://localhost:41595", library_path=library_path)
+
+    monkeypatch.setattr(
+        EagleClient,
+        "_get",
+        lambda self, path, params=None: {
+            "status": "success",
+            "data": [
+                {
+                    "id": "ROOT",
+                    "name": "Parent",
+                    "children": [{"id": "CHILD", "name": "No Visible Face", "children": []}],
+                }
+            ],
+        },
+    )
+
+    folder_id = client.ensure_child_folder(parent_folder_id="ROOT", name="No Visible Face")
+
+    assert folder_id == "CHILD"
+
+
+def test_add_tags_merges_existing_tags_before_native_update(tmp_path: Path, monkeypatch) -> None:
+    library_path = tmp_path / "demo.library"
+    client = EagleClient(base_url="http://localhost:41595", library_path=library_path)
+    updates: list[tuple[str, dict[str, object]]] = []
+
+    monkeypatch.setattr(EagleClient, "get_item_info", lambda self, item_id: {"id": item_id, "tags": ["existing", "face:clear"]})
+    monkeypatch.setattr(EagleClient, "_post", lambda self, path, body: updates.append((path, body)) or {"status": "success", "data": body})
+
+    client.add_tags(ids=["ITEM1"], tags=["face:clear", "decision:keep"])
+
+    assert updates == [
+        (
+            "/api/item/update",
+            {"id": "ITEM1", "tags": ["existing", "face:clear", "decision:keep"]},
+        )
+    ]
+
+
+def test_add_to_folder_verifies_membership_after_tool_timeout(tmp_path: Path, monkeypatch) -> None:
+    library_path = tmp_path / "demo.library"
+    client = EagleClient(
+        base_url="http://localhost:41595",
+        library_path=library_path,
+        folder_operation_timeout_seconds=0.01,
+        folder_operation_verify_seconds=1.0,
+        folder_operation_poll_interval=0.0,
+    )
+    states = iter(
+        [
+            {"id": "ITEM1", "folders": ["ROOT"]},
+            {"id": "ITEM1", "folders": ["ROOT", "ARCHIVE"]},
+        ]
+    )
+
+    def raise_timeout(self, tool: str, params: dict[str, object], *, timeout_seconds: float | None = None, retry_count: int | None = None):
+        raise requests.exceptions.ReadTimeout("tool call timed out")
+
+    monkeypatch.setattr(EagleClient, "call_tool", raise_timeout)
+    monkeypatch.setattr(EagleClient, "get_item_info", lambda self, item_id: next(states))
+
+    client.add_to_folder(ids=["ITEM1"], folder_id="ARCHIVE")
+
+
+def test_remove_from_folder_verifies_membership_after_tool_timeout(tmp_path: Path, monkeypatch) -> None:
+    library_path = tmp_path / "demo.library"
+    client = EagleClient(
+        base_url="http://localhost:41595",
+        library_path=library_path,
+        folder_operation_timeout_seconds=0.01,
+        folder_operation_verify_seconds=1.0,
+        folder_operation_poll_interval=0.0,
+    )
+    states = iter(
+        [
+            {"id": "ITEM1", "folders": ["ROOT", "ARCHIVE"]},
+            {"id": "ITEM1", "folders": ["ARCHIVE"]},
+        ]
+    )
+
+    def raise_timeout(self, tool: str, params: dict[str, object], *, timeout_seconds: float | None = None, retry_count: int | None = None):
+        raise requests.exceptions.ReadTimeout("tool call timed out")
+
+    monkeypatch.setattr(EagleClient, "call_tool", raise_timeout)
+    monkeypatch.setattr(EagleClient, "get_item_info", lambda self, item_id: next(states))
+
+    client.remove_from_folder(ids=["ITEM1"], folder_id="ROOT")

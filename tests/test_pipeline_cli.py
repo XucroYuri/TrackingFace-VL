@@ -7,6 +7,7 @@ from typer.testing import CliRunner
 
 from trackingface_vl.cli import app
 from trackingface_vl.models import EagleItem, FaceFinding
+from trackingface_vl.pipeline import apply_crop_to_asset
 
 
 def test_analyze_command_writes_manifest(tmp_path: Path, monkeypatch) -> None:
@@ -186,3 +187,104 @@ def test_apply_command_does_not_crop_without_flag(tmp_path: Path, monkeypatch) -
     assert result.exit_code == 0
     unchanged = cv2.imread(str(image_path))
     assert unchanged.shape[:2] == (64, 64)
+
+
+def test_apply_command_crops_and_refreshes_thumbnail(tmp_path: Path, monkeypatch) -> None:
+    image_path = tmp_path / "demo.jpg"
+    image = np.full((64, 64, 3), 255, dtype=np.uint8)
+    assert cv2.imwrite(str(image_path), image)
+
+    manifest_path = tmp_path / "latest.json"
+    manifest_payload = {
+        "config": {"root_folder_id": None},
+        "summary": {"total": 1, "decisions": {"keep_clear_face": 1}},
+        "items": [
+            {
+                "item_id": "ITEM1",
+                "item_name": "demo",
+                "file_path": str(image_path),
+                "watermark": {
+                    "status": "crop",
+                    "crop_bounds": {"x1": 8, "y1": 6, "x2": 40, "y2": 50},
+                    "coverage_ratio": 0.1,
+                    "centered": False,
+                },
+                "face": {
+                    "face_count": 1,
+                    "face_visible": True,
+                    "face_occluded": False,
+                    "age_range": "adult",
+                    "gender_presentation": "female",
+                },
+                "has_person": True,
+                "content_summary": "portrait",
+                "body_description": "slim build",
+                "source_folder_ids": [],
+                "decision": "keep_clear_face",
+                "target_folder": "Clear Face",
+                "tags": [],
+                "annotation": "",
+                "analysis_error": None,
+            }
+        ],
+    }
+    manifest_path.write_text(json.dumps(manifest_payload), encoding="utf-8")
+    calls: list[tuple[str, str]] = []
+
+    class DummyEagleClient:
+        def add_tags(self, *, ids: list[str], tags: list[str]) -> None:
+            return None
+
+        def update_annotation(self, *, item_id: str, annotation: str) -> None:
+            return None
+
+        def refresh_thumbnail(self, *, item_id: str) -> None:
+            calls.append(("refresh_thumbnail", item_id))
+
+    monkeypatch.setattr("trackingface_vl.pipeline.build_eagle_client", lambda config: DummyEagleClient())
+
+    runner = CliRunner()
+    result = runner.invoke(app, ["apply", "--manifest-path", str(manifest_path), "--crop-assets"])
+
+    assert result.exit_code == 0
+    cropped = cv2.imread(str(image_path))
+    assert cropped.shape[:2] == (44, 32)
+    assert calls == [("refresh_thumbnail", "ITEM1")]
+
+
+def test_apply_crop_to_asset_runs_one_cleanup_pass(tmp_path: Path, monkeypatch) -> None:
+    image_path = tmp_path / "demo.jpg"
+    image = np.full((64, 64, 3), 255, dtype=np.uint8)
+    assert cv2.imwrite(str(image_path), image)
+
+    cleanup_calls = {"count": 0}
+
+    def fake_detect(_image: np.ndarray):
+        return np.ones((_image.shape[0], _image.shape[1]), dtype=np.uint8), [{"region": "top_band", "x1": 0, "y1": 0, "x2": _image.shape[1], "y2": 10}]
+
+    def fake_crop(_image: np.ndarray, _mask: np.ndarray, *, boxes=None, options=None):
+        cleanup_calls["count"] += 1
+        return {
+            "restored": _image[10:, :].copy(),
+            "meta": {"crop_bounds": {"x1": 0, "y1": 10, "x2": _image.shape[1], "y2": _image.shape[0]}},
+        }
+
+    monkeypatch.setattr("trackingface_vl.pipeline.detect_corner_watermarks", fake_detect)
+    monkeypatch.setattr("trackingface_vl.pipeline.crop_image_to_remove_corner_watermark", fake_crop)
+
+    apply_crop_to_asset(image_path, {"x1": 0, "y1": 0, "x2": 64, "y2": 64})
+
+    cropped = cv2.imread(str(image_path))
+    assert cropped.shape[:2] == (54, 64)
+    assert cleanup_calls["count"] == 1
+
+
+def test_apply_crop_to_asset_skips_when_image_is_already_tighter_than_manifest(tmp_path: Path) -> None:
+    image_path = tmp_path / "demo.jpg"
+    image = np.full((20, 20, 3), 255, dtype=np.uint8)
+    assert cv2.imwrite(str(image_path), image)
+
+    apply_crop_to_asset(image_path, {"x1": 0, "y1": 0, "x2": 32, "y2": 32})
+
+    unchanged = cv2.imread(str(image_path))
+    assert unchanged.shape[:2] == (20, 20)

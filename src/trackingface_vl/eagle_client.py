@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 from pathlib import Path
+import time
 from typing import Any
 
 import requests
@@ -26,7 +27,11 @@ class EagleClient:
     base_url: str
     library_path: Path
     tool_server_url: str = "http://127.0.0.1:41596"
-    timeout_seconds: float = 30.0
+    timeout_seconds: float = 120.0
+    retry_count: int = 3
+    folder_operation_timeout_seconds: float = 15.0
+    folder_operation_verify_seconds: float = 180.0
+    folder_operation_poll_interval: float = 1.0
     _session: requests.Session = field(init=False, repr=False)
 
     def __post_init__(self) -> None:
@@ -84,17 +89,36 @@ class EagleClient:
             current_offset += len(batch)
         return items
 
-    def call_tool(self, tool: str, params: dict[str, object]) -> dict[str, Any]:
-        response = self._session.post(
-            f"{self.tool_server_url}/api/tools/call",
-            json={"tool": tool, "params": params},
-            timeout=self.timeout_seconds,
-        )
-        response.raise_for_status()
-        payload = response.json()
-        if not payload.get("success", False):
-            raise RuntimeError(f"Eagle tool call failed for {tool}: {payload}")
-        return payload
+    def call_tool(
+        self,
+        tool: str,
+        params: dict[str, object],
+        *,
+        timeout_seconds: float | None = None,
+        retry_count: int | None = None,
+    ) -> dict[str, Any]:
+        last_error: Exception | None = None
+        timeout = self.timeout_seconds if timeout_seconds is None else timeout_seconds
+        total_retries = self.retry_count if retry_count is None else retry_count
+        for attempt in range(1, total_retries + 1):
+            try:
+                response = self._session.post(
+                    f"{self.tool_server_url}/api/tools/call",
+                    json={"tool": tool, "params": params},
+                    timeout=timeout,
+                )
+                response.raise_for_status()
+                payload = response.json()
+                if not payload.get("success", False):
+                    raise RuntimeError(f"Eagle tool call failed for {tool}: {payload}")
+                return payload
+            except (requests.exceptions.RequestException, RuntimeError) as exc:
+                last_error = exc
+                if attempt >= total_retries:
+                    break
+                time.sleep(float(attempt))
+        assert last_error is not None
+        raise last_error
 
     def resolve_info_dir(self, item_id: str) -> Path:
         return self.library_path / "images" / f"{item_id}.info"
@@ -114,52 +138,70 @@ class EagleClient:
         return None
 
     def ensure_child_folder(self, *, parent_folder_id: str, name: str) -> str:
-        payload = self.call_tool("folder_get", {"getAllHierarchy": True, "fullDetails": True})
-        for folder in payload.get("data", []):
-            if str(folder.get("name")) == name and str(folder.get("parent") or folder.get("parentId") or "") == parent_folder_id:
-                return str(folder["id"])
+        payload = self._get("/api/folder/list")
+        for folder in _walk_folders(payload.get("data", []), parent_id=None):
+            if folder["name"] == name and folder["parent_id"] == parent_folder_id:
+                return folder["id"]
 
-        created = self.call_tool(
-            "folder_create",
+        created = self._post(
+            "/api/folder/create",
             {
-                "parentId": parent_folder_id,
-                "folders": [{"name": name}],
+                "folderName": name,
+                "parent": parent_folder_id,
             },
         )
-        data = created.get("data", [])
-        if not data:
+        data = created.get("data", {})
+        folder_id = str(data.get("id") or "")
+        if not folder_id:
             raise RuntimeError(f"Failed to create Eagle folder {name}")
-        return str(data[0]["id"])
+        return folder_id
 
     def add_tags(self, *, ids: list[str], tags: list[str]) -> None:
         if not ids or not tags:
             return
-        self.call_tool("item_add_tags", {"ids": ids, "tags": tags})
+        for item_id in ids:
+            info = self.get_item_info(item_id)
+            current_tags = [str(tag) for tag in info.get("tags", [])]
+            merged_tags = _unique_preserve_order(current_tags + tags)
+            if merged_tags == current_tags:
+                continue
+            self._post("/api/item/update", {"id": item_id, "tags": merged_tags})
 
     def add_to_folder(self, *, ids: list[str], folder_id: str) -> None:
         if not ids:
             return
-        self.call_tool("item_add_to_folders", {"ids": ids, "folders": [folder_id]})
+        for item_id in ids:
+            self._mutate_folder_membership(item_id=item_id, folder_id=folder_id, should_have=True)
 
     def remove_from_folder(self, *, ids: list[str], folder_id: str) -> None:
         if not ids:
             return
-        self.call_tool("item_remove_from_folders", {"ids": ids, "folders": [folder_id]})
+        for item_id in ids:
+            self._mutate_folder_membership(item_id=item_id, folder_id=folder_id, should_have=False)
 
     def update_annotation(self, *, item_id: str, annotation: str) -> None:
         if not annotation:
             return
-        self.call_tool(
-            "item_update",
+        self._post(
+            "/api/item/update",
             {
-                "items": [
-                    {
-                        "id": item_id,
-                        "annotation": annotation,
-                    }
-                ]
+                "id": item_id,
+                "annotation": annotation,
             },
         )
+
+    def update_annotations(self, *, items: list[dict[str, str]]) -> None:
+        if not items:
+            return
+        for item in items:
+            self.update_annotation(item_id=str(item["id"]), annotation=str(item["annotation"]))
+
+    def refresh_thumbnail(self, *, item_id: str) -> None:
+        self._post("/api/item/refreshThumbnail", {"id": item_id})
+
+    def get_item_info(self, item_id: str) -> dict[str, Any]:
+        payload = self._get("/api/item/info", params={"id": item_id})
+        return payload.get("data", {})
 
     def _get(self, path: str, *, params: dict[str, object] | None = None) -> dict[str, Any]:
         response = self._session.get(
@@ -172,3 +214,64 @@ class EagleClient:
         if payload.get("status") != "success":
             raise RuntimeError(f"Eagle API request failed for {path}: {payload}")
         return payload
+
+    def _post(self, path: str, body: dict[str, object]) -> dict[str, Any]:
+        response = self._session.post(
+            f"{self.base_url}{path}",
+            json=body,
+            timeout=self.timeout_seconds,
+        )
+        response.raise_for_status()
+        payload = response.json()
+        if payload.get("status") != "success":
+            raise RuntimeError(f"Eagle API request failed for {path}: {payload}")
+        return payload
+
+    def _mutate_folder_membership(self, *, item_id: str, folder_id: str, should_have: bool) -> None:
+        tool = "item_add_to_folders" if should_have else "item_remove_from_folders"
+        try:
+            self.call_tool(
+                tool,
+                {"ids": [item_id], "folders": [folder_id]},
+                timeout_seconds=self.folder_operation_timeout_seconds,
+                retry_count=1,
+            )
+        except requests.exceptions.ReadTimeout:
+            pass
+        self._wait_for_folder_membership(item_id=item_id, folder_id=folder_id, should_have=should_have)
+
+    def _wait_for_folder_membership(self, *, item_id: str, folder_id: str, should_have: bool) -> None:
+        deadline = time.monotonic() + self.folder_operation_verify_seconds
+        while time.monotonic() < deadline:
+            info = self.get_item_info(item_id)
+            folders = {str(folder) for folder in info.get("folders", [])}
+            if (folder_id in folders) == should_have:
+                return
+            time.sleep(self.folder_operation_poll_interval)
+        raise TimeoutError(
+            f"Timed out waiting for item {item_id} folder membership "
+            f"{'addition' if should_have else 'removal'} for {folder_id}"
+        )
+
+
+def _chunked(items: list[Any], *, size: int) -> list[list[Any]]:
+    return [items[index:index + size] for index in range(0, len(items), size)]
+
+
+def _unique_preserve_order(values: list[str]) -> list[str]:
+    return list(dict.fromkeys(values))
+
+
+def _walk_folders(nodes: list[dict[str, Any]], *, parent_id: str | None) -> list[dict[str, str | None]]:
+    rows: list[dict[str, str | None]] = []
+    for node in nodes:
+        node_id = str(node.get("id") or "")
+        rows.append(
+            {
+                "id": node_id,
+                "name": str(node.get("name") or ""),
+                "parent_id": parent_id,
+            }
+        )
+        rows.extend(_walk_folders(node.get("children", []), parent_id=node_id))
+    return rows
