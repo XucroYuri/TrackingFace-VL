@@ -207,6 +207,59 @@ def test_restore_from_recovery_map_skips_unsafe_unique_match_by_default(tmp_path
     assert not (tmp_path / "restore-backups").exists()
 
 
+def test_restore_from_recovery_map_deduplicates_same_target_path(tmp_path: Path) -> None:
+    source_root = tmp_path / "source"
+    source_path = source_root / "target.jpg"
+    _write_image(source_path, size=(80, 90))
+
+    item_dir = tmp_path / "library" / "images" / "ITEM1.info"
+    damaged_path = item_dir / "target.jpg"
+    _write_image(damaged_path, size=(80, 60))
+
+    recovery_map_path = tmp_path / "recovery-map.json"
+    recovery_map_path.write_text(
+        json.dumps(
+            {
+                "summary": {"unique_matches": 2, "ambiguous_matches": 0, "missing_matches": 0},
+                "items": [
+                    {
+                        "item_id": "ITEM1",
+                        "file_path": str(damaged_path),
+                        "match_status": "unique_match",
+                        "restore_safety": "safe",
+                        "restore_reason": "same_width_taller_source",
+                        "source_candidates": [{"path": str(source_path)}],
+                    },
+                    {
+                        "item_id": "ITEM1",
+                        "file_path": str(damaged_path),
+                        "match_status": "unique_match",
+                        "restore_safety": "safe",
+                        "restore_reason": "same_width_taller_source",
+                        "source_candidates": [{"path": str(source_path)}],
+                    },
+                ],
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    result = restore_from_recovery_map(
+        recovery_map_path=recovery_map_path,
+        execute=True,
+        backup_root=tmp_path / "restore-backups",
+    )
+
+    assert result["planned"] == 1
+    assert result["restored"] == 1
+    assert result["skipped"] == 1
+    statuses = [entry["status"] for entry in result["results"]]
+    assert statuses == ["restored", "duplicate_target"]
+    backups = [path for path in (tmp_path / "restore-backups").rglob("*") if path.is_file()]
+    assert len(backups) == 1
+    assert backups[0].name == "target.jpg"
+
+
 def test_recovery_map_and_restore_commands_write_outputs(tmp_path: Path) -> None:
     incident_report_path = tmp_path / "incident-report.json"
     source_root = tmp_path / "source"

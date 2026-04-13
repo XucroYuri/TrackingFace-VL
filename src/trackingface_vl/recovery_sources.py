@@ -158,6 +158,7 @@ def restore_from_recovery_map(
     skipped = 0
     results: list[dict[str, Any]] = []
     backup_base = backup_root or recovery_map_path.parent / "restore-backups"
+    seen_targets: set[str] = set()
 
     for item in selected:
         candidates = item.get("source_candidates") or []
@@ -195,6 +196,20 @@ def restore_from_recovery_map(
             )
             continue
 
+        target_key = str(target_path.resolve())
+        if target_key in seen_targets:
+            skipped += 1
+            results.append(
+                {
+                    "item_id": str(item.get("item_id") or ""),
+                    "status": "duplicate_target",
+                    "source_path": str(source_path),
+                    "target_path": str(target_path),
+                }
+            )
+            continue
+
+        seen_targets.add(target_key)
         planned += 1
         result = {
             "item_id": str(item.get("item_id") or ""),
@@ -207,7 +222,7 @@ def restore_from_recovery_map(
             results.append(result)
             continue
 
-        backup_path = backup_base / f"{str(item.get('item_id') or 'unknown')}{target_path.suffix.lower()}"
+        backup_path = backup_base / target_path.parent.name / target_path.name
         backup_path.parent.mkdir(parents=True, exist_ok=True)
         shutil.copyfile(target_path, backup_path)
         shutil.copyfile(source_path, target_path)
