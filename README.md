@@ -139,6 +139,32 @@ Runtime output:
 - `folders/<folder-id>/latest.json` per processed Eagle folder
 - destructive cropping applies in place to the original asset when `--crop-assets` is enabled
 
+## Incident Recovery
+
+Generate a read-only incident report from an existing tree run:
+
+```powershell
+.\.venv\Scripts\trackingface-vl.exe incident-report --run-root runtime\runs\character-reference-full-safe --state-path runtime\runs\character-reference-full-safe\state.json
+```
+
+This writes `incident-report.json` under the run root and identifies destructive top-edge crop incidents without touching Eagle assets.
+
+Generate a recovery queue from the report:
+
+```powershell
+.\.venv\Scripts\trackingface-vl.exe recovery-queue --incident-report-path runtime\runs\character-reference-full-safe\incident-report.json --state-path runtime\runs\character-reference-full-safe\state.json --rewrite-state
+```
+
+Important:
+
+- `recovery-queue` is read-only unless `--rewrite-state` is enabled
+- `--rewrite-state` updates only the run `state.json`; it does not modify Eagle items or image pixels
+- before rewriting, the current `state.json` is backed up as `state.pre-recovery-<timestamp>.json`
+- rewritten state uses:
+  - `affected_completed` for already-processed folders that require asset recovery
+  - `pending_safe` for folders that have not been processed yet and can be resumed safely
+  - `completed_safe` for completed folders without detected crop incidents
+
 ## Current Defaults
 
 - VLM backend: `auto`

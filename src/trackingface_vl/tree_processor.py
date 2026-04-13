@@ -19,6 +19,12 @@ ARCHIVE_FOLDER_NAMES = {
     "Clear Face",
 }
 
+COMPLETED_SKIP_STATUSES = {
+    "completed",
+    "completed_safe",
+    "affected_completed",
+}
+
 
 @dataclass(slots=True)
 class FolderTarget:
@@ -132,7 +138,7 @@ def process_tree(
     failed = 0
     for target in targets:
         entry = state["folders"][target.folder_id]
-        if entry.get("status") == "completed":
+        if entry.get("status") in COMPLETED_SKIP_STATUSES:
             continue
         entry["status"] = "running"
         entry["error"] = None
