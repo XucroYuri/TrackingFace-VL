@@ -131,7 +131,7 @@ def test_process_tree_runs_selected_folders_and_persists_completed_state(tmp_pat
     ]
     counts = {"A": 58, "B": 12}
     analyze_calls: list[tuple[str, Path]] = []
-    apply_calls: list[tuple[Path, bool]] = []
+    apply_calls: list[tuple[Path, bool, bool]] = []
 
     class DummyEagleClient:
         def list_folders(self) -> list[dict]:
@@ -147,8 +147,14 @@ def test_process_tree_runs_selected_folders_and_persists_completed_state(tmp_pat
         manifest_path.write_text(json.dumps({"summary": {"total": counts[str(root_folder_id)]}}), encoding="utf-8")
         return manifest_path
 
-    def fake_apply(*, config: AppConfig, manifest_path: Path, crop_assets: bool = False) -> dict[str, object]:
-        apply_calls.append((manifest_path, crop_assets))
+    def fake_apply(
+        *,
+        config: AppConfig,
+        manifest_path: Path,
+        crop_assets: bool = False,
+        allow_warnings: bool = False,
+    ) -> dict[str, object]:
+        apply_calls.append((manifest_path, crop_assets, allow_warnings))
         return {"total": 1}
 
     process_tree(
@@ -166,9 +172,59 @@ def test_process_tree_runs_selected_folders_and_persists_completed_state(tmp_pat
     assert [call[0] for call in analyze_calls] == ["B"]
     assert len(apply_calls) == 1
     assert apply_calls[0][1] is True
+    assert apply_calls[0][2] is False
     state = load_tree_state(tmp_path / "state.json")
     assert state["folders"]["B"]["status"] == "completed"
     assert state["folders"]["B"]["manifest_path"].endswith("folders\\B\\latest.json")
+
+
+def test_process_tree_forwards_allow_warnings_to_apply(tmp_path: Path) -> None:
+    folder_tree = [
+        {
+            "id": "ROOT",
+            "name": "Character reference",
+            "children": [
+                {"id": "A", "name": "Folder A", "children": []},
+            ],
+        }
+    ]
+    seen: dict[str, bool] = {}
+
+    class DummyEagleClient:
+        def list_folders(self) -> list[dict]:
+            return folder_tree
+
+        def count_items(self, folder_id: str) -> int:
+            return 1
+
+    def fake_analyze(*, config: AppConfig, output_root: Path, root_folder_id: str | None = None, limit: int | None = None) -> Path:
+        manifest_path = output_root / "latest.json"
+        manifest_path.parent.mkdir(parents=True, exist_ok=True)
+        manifest_path.write_text(json.dumps({"summary": {"total": 1}}), encoding="utf-8")
+        return manifest_path
+
+    def fake_apply(
+        *,
+        config: AppConfig,
+        manifest_path: Path,
+        crop_assets: bool = False,
+        allow_warnings: bool = False,
+    ) -> dict[str, object]:
+        seen["allow_warnings"] = allow_warnings
+        return {"total": 1}
+
+    process_tree(
+        config=AppConfig(),
+        root_folder_id="ROOT",
+        output_root=tmp_path,
+        eagle_client=DummyEagleClient(),
+        analyze_fn=fake_analyze,
+        apply_fn=fake_apply,
+        allow_warnings=True,
+        health_check=lambda: None,
+    )
+
+    assert seen == {"allow_warnings": True}
 
 
 def test_process_tree_retries_health_check_until_success(tmp_path: Path) -> None:
@@ -339,3 +395,47 @@ def test_process_tree_releases_resources_and_cools_down_between_folders(tmp_path
 
     assert release_calls == ["release", "release"]
     assert sleep_calls == [1.5, 1.5]
+
+
+def test_process_tree_aggregates_manifest_cache_stats(tmp_path: Path) -> None:
+    folder_tree = [
+        {
+            "id": "ROOT",
+            "name": "Character reference",
+            "children": [
+                {"id": "A", "name": "Folder A", "children": []},
+                {"id": "B", "name": "Folder B", "children": []},
+            ],
+        }
+    ]
+
+    class DummyEagleClient:
+        def list_folders(self) -> list[dict]:
+            return folder_tree
+
+        def count_items(self, folder_id: str) -> int:
+            return 1
+
+    def fake_analyze(*, config: AppConfig, output_root: Path, root_folder_id: str | None = None, limit: int | None = None) -> Path:
+        manifest_path = output_root / "latest.json"
+        manifest_path.parent.mkdir(parents=True, exist_ok=True)
+        if root_folder_id == "A":
+            summary = {"total": 1, "cache_hits": 1, "cache_misses": 0}
+        else:
+            summary = {"total": 2, "cache_hits": 0, "cache_misses": 2}
+        manifest_path.write_text(json.dumps({"summary": summary, "items": []}), encoding="utf-8")
+        return manifest_path
+
+    summary = process_tree(
+        config=AppConfig(),
+        root_folder_id="ROOT",
+        output_root=tmp_path,
+        eagle_client=DummyEagleClient(),
+        analyze_fn=fake_analyze,
+        apply_fn=lambda **_: {"total": 1},
+        health_check=lambda: None,
+    )
+
+    assert summary["processed_items"] == 3
+    assert summary["cache_hits"] == 1
+    assert summary["cache_misses"] == 2

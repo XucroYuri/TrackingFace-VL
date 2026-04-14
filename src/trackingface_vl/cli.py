@@ -1,16 +1,27 @@
+import json
 from pathlib import Path
 
 import typer
 
 from trackingface_vl.config import AppConfig
-from trackingface_vl.doctor import build_doctor_report
+from trackingface_vl.doctor import build_doctor_payload, build_doctor_report
+from trackingface_vl.evaluation import build_eval_report, build_run_diff
 from trackingface_vl.incident_recovery import write_incident_report, write_recovery_queue
 from trackingface_vl.network_recovery import restore_from_network_map, write_network_recovery_map
 from trackingface_vl.pipeline import analyze_eagle_items, apply_manifest
 from trackingface_vl.recovery_sources import restore_from_recovery_map, write_recovery_map, write_source_index
+from trackingface_vl.recovery_cases import write_recovery_cases
+from trackingface_vl.replay import replay_manifest
+from trackingface_vl.review_queue import write_review_queue
 from trackingface_vl.tree_processor import process_tree
 
 app = typer.Typer(no_args_is_help=True)
+
+
+def _load_config(config_path: str | None) -> AppConfig:
+    if config_path:
+        return AppConfig.from_path(Path(config_path))
+    return AppConfig()
 
 
 @app.callback()
@@ -19,14 +30,21 @@ def app_callback() -> None:
 
 
 @app.command("doctor")
-def doctor_command() -> None:
-    config = AppConfig()
+def doctor_command(
+    json_output: bool = typer.Option(False, "--json"),
+    config_path: str | None = typer.Option(None, "--config-path"),
+) -> None:
+    config = _load_config(config_path)
+    if json_output:
+        typer.echo(json.dumps(build_doctor_payload(config), ensure_ascii=False, indent=2))
+        return
     for line in build_doctor_report(config):
         typer.echo(line)
 
 
 @app.command("analyze")
 def analyze_command(
+    config_path: str | None = typer.Option(None, "--config-path"),
     output_root: str = typer.Option("runtime/latest", "--output-root"),
     folder_id: str | None = typer.Option(None, "--folder-id"),
     limit: int | None = typer.Option(None, "--limit"),
@@ -35,7 +53,7 @@ def analyze_command(
     transformers_model: str | None = typer.Option(None, "--transformers-model"),
     transformers_endpoint: str | None = typer.Option(None, "--transformers-endpoint"),
 ) -> None:
-    config = AppConfig()
+    config = _load_config(config_path)
     if vlm_backend:
         config.vlm_backend = vlm_backend
     if ollama_model:
@@ -53,14 +71,99 @@ def analyze_command(
     typer.echo(f"Manifest written to {manifest_path}")
 
 
+@app.command("review-queue")
+def review_queue_from_manifest_command(
+    manifest_path: str = typer.Option(..., "--manifest-path"),
+    output_path: str | None = typer.Option(None, "--output-path"),
+) -> None:
+    resolved_manifest_path = Path(manifest_path)
+    resolved_output = Path(output_path) if output_path else resolved_manifest_path.with_name("review-queue.json")
+    payload = write_review_queue(
+        manifest_path=resolved_manifest_path,
+        output_path=resolved_output,
+    )
+    typer.echo(
+        "Review queue written "
+        f"cases={payload.get('summary', {}).get('total_cases', 0)} "
+        f"path={resolved_output}"
+    )
+
+
+@app.command("eval")
+def eval_command(
+    manifest_path: str = typer.Option(..., "--manifest-path"),
+    output_path: str | None = typer.Option(None, "--output-path"),
+) -> None:
+    resolved_manifest_path = Path(manifest_path)
+    resolved_output = Path(output_path) if output_path else resolved_manifest_path.with_name("eval-report.json")
+    manifest = json.loads(resolved_manifest_path.read_text(encoding="utf-8"))
+    payload = build_eval_report(manifest=manifest)
+    resolved_output.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
+    typer.echo(
+        "Eval report written "
+        f"total={payload.get('summary', {}).get('total_items', 0)} "
+        f"path={resolved_output}"
+    )
+
+
+@app.command("compare-runs")
+def compare_runs_command(
+    baseline_path: str = typer.Option(..., "--baseline-path"),
+    candidate_path: str = typer.Option(..., "--candidate-path"),
+    output_path: str | None = typer.Option(None, "--output-path"),
+) -> None:
+    resolved_baseline_path = Path(baseline_path)
+    resolved_candidate_path = Path(candidate_path)
+    resolved_output = Path(output_path) if output_path else resolved_candidate_path.with_name("run-diff.json")
+    baseline = json.loads(resolved_baseline_path.read_text(encoding="utf-8"))
+    candidate = json.loads(resolved_candidate_path.read_text(encoding="utf-8"))
+    payload = build_run_diff(baseline=baseline, candidate=candidate)
+    resolved_output.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
+    typer.echo(
+        "Run diff written "
+        f"added={len(payload.get('summary', {}).get('added_item_ids', []))} "
+        f"removed={len(payload.get('summary', {}).get('removed_item_ids', []))} "
+        f"path={resolved_output}"
+    )
+
+
 @app.command("apply")
 def apply_command(
+    config_path: str | None = typer.Option(None, "--config-path"),
     manifest_path: str = typer.Option(..., "--manifest-path"),
     crop_assets: bool = typer.Option(False, "--crop-assets"),
+    allow_warnings: bool = typer.Option(False, "--allow-warnings"),
 ) -> None:
-    config = AppConfig()
-    summary = apply_manifest(config=config, manifest_path=Path(manifest_path), crop_assets=crop_assets)
+    config = _load_config(config_path)
+    try:
+        summary = apply_manifest(
+            config=config,
+            manifest_path=Path(manifest_path),
+            crop_assets=crop_assets,
+            allow_warnings=allow_warnings,
+        )
+    except ValueError as exc:
+        typer.echo(str(exc))
+        raise typer.Exit(code=1)
     typer.echo(f"Applied manifest with total={summary.get('total', 0)}")
+
+
+@app.command("replay-manifest")
+def replay_manifest_command(
+    manifest_path: str = typer.Option(..., "--manifest-path"),
+    output_path: str | None = typer.Option(None, "--output-path"),
+) -> None:
+    resolved_manifest_path = Path(manifest_path)
+    resolved_output = Path(output_path) if output_path else resolved_manifest_path.with_name(f"replayed-{resolved_manifest_path.name}")
+    payload = replay_manifest(
+        manifest_path=resolved_manifest_path,
+        output_path=resolved_output,
+    )
+    typer.echo(
+        "Replayed manifest written "
+        f"total={payload.get('summary', {}).get('total', 0)} "
+        f"path={resolved_output}"
+    )
 
 
 @app.command("incident-report")
@@ -168,14 +271,37 @@ def restore_assets_command(
     )
 
 
+@app.command("recovery-cases")
+def recovery_cases_command(
+    recovery_map_path: str | None = typer.Option(None, "--recovery-map-path"),
+    network_recovery_map_path: str | None = typer.Option(None, "--network-recovery-map-path"),
+    output_path: str = typer.Option(..., "--output-path"),
+) -> None:
+    payload = write_recovery_cases(
+        output_path=Path(output_path),
+        recovery_map_path=Path(recovery_map_path) if recovery_map_path else None,
+        network_recovery_map_path=Path(network_recovery_map_path) if network_recovery_map_path else None,
+    )
+    typer.echo(
+        "Recovery cases written "
+        f"cases={payload.get('summary', {}).get('total_cases', 0)} "
+        f"path={output_path}"
+    )
+
+
 @app.command("network-recovery-map")
 def network_recovery_map_command(
-    manual_review_path: str = typer.Option(..., "--manual-review-path"),
+    manual_review_path: str | None = typer.Option(None, "--manual-review-path"),
+    recovery_cases_path: str | None = typer.Option(None, "--recovery-cases-path"),
     output_path: str | None = typer.Option(None, "--output-path"),
 ) -> None:
-    resolved_output = Path(output_path) if output_path else Path(manual_review_path).with_name("network-recovery-map.json")
+    input_path = recovery_cases_path or manual_review_path
+    if not input_path:
+        typer.echo("Either --manual-review-path or --recovery-cases-path is required")
+        raise typer.Exit(code=1)
+    resolved_output = Path(output_path) if output_path else Path(input_path).with_name("network-recovery-map.json")
     payload = write_network_recovery_map(
-        queue_path=Path(manual_review_path),
+        queue_path=Path(input_path),
         output_path=resolved_output,
     )
     typer.echo(
@@ -212,15 +338,17 @@ def restore_network_assets_command(
 
 @app.command("process-tree")
 def process_tree_command(
+    config_path: str | None = typer.Option(None, "--config-path"),
     root_folder_id: str = typer.Option(..., "--root-folder-id"),
     output_root: str = typer.Option("runtime/tree-run", "--output-root"),
     folder_ids: list[str] | None = typer.Option(None, "--folder-id"),
     limit_folders: int | None = typer.Option(None, "--limit-folders"),
     crop_assets: bool = typer.Option(False, "--crop-assets"),
+    allow_warnings: bool = typer.Option(False, "--allow-warnings"),
     cooldown_seconds: float = typer.Option(0.0, "--cooldown-seconds"),
     release_resources: bool = typer.Option(True, "--release-resources/--no-release-resources"),
 ) -> None:
-    config = AppConfig()
+    config = _load_config(config_path)
     summary = process_tree(
         config=config,
         root_folder_id=root_folder_id,
@@ -228,6 +356,7 @@ def process_tree_command(
         folder_ids=folder_ids,
         limit_folders=limit_folders,
         crop_assets=crop_assets,
+        allow_warnings=allow_warnings,
         cooldown_seconds=cooldown_seconds,
         release_resources=release_resources,
     )
@@ -235,5 +364,8 @@ def process_tree_command(
         "Processed tree "
         f"total={summary.get('total', 0)} "
         f"completed={summary.get('completed', 0)} "
-        f"failed={summary.get('failed', 0)}"
+        f"failed={summary.get('failed', 0)} "
+        f"items={summary.get('processed_items', 0)} "
+        f"cache_hits={summary.get('cache_hits', 0)} "
+        f"cache_misses={summary.get('cache_misses', 0)}"
     )

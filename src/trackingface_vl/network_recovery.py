@@ -69,65 +69,79 @@ def build_network_recovery_map(*, queue_path: Path) -> dict[str, Any]:
     resolved = 0
     unresolved = 0
 
-    for folder in payload.get("folders", []):
-        if not isinstance(folder, dict):
-            continue
-        folder_name = str(folder.get("folder_name") or "")
-        for item in folder.get("items", []):
-            if not isinstance(item, dict):
-                continue
-            file_path = Path(str(item.get("file_path") or ""))
-            metadata_path = file_path.parent / "metadata.json"
-            page_url = _read_metadata_url(metadata_path)
-            file_name = str(item.get("file_name") or file_path.name)
-            target_dimensions = _get_image_dimensions(file_path)
-            if not page_url:
-                without_url += 1
-                items.append(
-                    {
-                        "item_id": str(item.get("item_id") or ""),
-                        "folder_name": folder_name,
-                        "file_path": str(file_path),
-                        "file_name": file_name,
-                        "page_url": "",
-                        "match_status": "missing_page_url",
-                        "match_strategy": "missing_page_url",
-                        "target_dimensions": target_dimensions,
-                        "candidate_url": "",
-                    }
-                )
-                continue
-
-            with_url += 1
-            gallery_urls = gallery_cache.get(page_url)
-            if gallery_urls is None:
-                gallery_urls = fetch_gallery_image_urls(page_url, session=session)
-                gallery_cache[page_url] = gallery_urls
-            candidate_url, strategy = select_network_image_url(
-                file_name=file_name,
-                folder_name=folder_name,
-                gallery_urls=gallery_urls,
-            )
-            if candidate_url:
-                match_status = "resolved"
-                resolved += 1
-            else:
-                match_status = "unresolved"
-                unresolved += 1
-
+    for entry in _iter_network_queue_entries(payload):
+        file_path = Path(str(entry.get("file_path") or ""))
+        metadata_path = file_path.parent / "metadata.json"
+        page_url = _read_metadata_url(metadata_path)
+        file_name = str(entry.get("file_name") or file_path.name)
+        folder_name = str(entry.get("folder_name") or "")
+        item_id = str(entry.get("item_id") or "")
+        target_dimensions = _get_image_dimensions(file_path)
+        if not page_url:
+            without_url += 1
             items.append(
                 {
-                    "item_id": str(item.get("item_id") or ""),
+                    "item_id": item_id,
                     "folder_name": folder_name,
                     "file_path": str(file_path),
                     "file_name": file_name,
-                    "page_url": page_url,
-                    "match_status": match_status,
-                    "match_strategy": strategy,
+                    "page_url": "",
+                    "match_status": "missing_page_url",
+                    "match_strategy": "missing_page_url",
                     "target_dimensions": target_dimensions,
-                    "candidate_url": candidate_url or "",
+                    "candidate_url": "",
                 }
             )
+            continue
+
+        with_url += 1
+        gallery_urls = gallery_cache.get(page_url)
+        if gallery_urls is None:
+            try:
+                gallery_urls = fetch_gallery_image_urls(page_url, session=session)
+            except Exception as exc:
+                unresolved += 1
+                items.append(
+                    {
+                        "item_id": item_id,
+                        "folder_name": folder_name,
+                        "file_path": str(file_path),
+                        "file_name": file_name,
+                        "page_url": page_url,
+                        "match_status": "unresolved",
+                        "match_strategy": "page_fetch_error",
+                        "target_dimensions": target_dimensions,
+                        "candidate_url": "",
+                        "error": str(exc),
+                    }
+                )
+                continue
+            gallery_cache[page_url] = gallery_urls
+        candidate_url, strategy = select_network_image_url(
+            file_name=file_name,
+            folder_name=folder_name,
+            gallery_urls=gallery_urls,
+        )
+        if candidate_url:
+            match_status = "resolved"
+            resolved += 1
+        else:
+            match_status = "unresolved"
+            unresolved += 1
+
+        items.append(
+            {
+                "item_id": item_id,
+                "folder_name": folder_name,
+                "file_path": str(file_path),
+                "file_name": file_name,
+                "page_url": page_url,
+                "match_status": match_status,
+                "match_strategy": strategy,
+                "target_dimensions": target_dimensions,
+                "candidate_url": candidate_url or "",
+            }
+        )
 
     return {
         "summary": {
@@ -139,6 +153,37 @@ def build_network_recovery_map(*, queue_path: Path) -> dict[str, Any]:
         },
         "items": items,
     }
+
+
+def _iter_network_queue_entries(payload: dict[str, Any]) -> list[dict[str, Any]]:
+    entries: list[dict[str, Any]] = []
+    if isinstance(payload.get("cases"), list):
+        for case in payload.get("cases", []):
+            if not isinstance(case, dict):
+                continue
+            source = str(case.get("source") or "")
+            has_local = isinstance(case.get("local"), dict)
+            if source not in {"local", "local+network"} and not has_local:
+                continue
+            if str(case.get("recommended_action") or "") not in {"try_network_recovery", "manual_review"}:
+                continue
+            entries.append(case)
+        return entries
+
+    for folder in payload.get("folders", []):
+        if not isinstance(folder, dict):
+            continue
+        folder_name = str(folder.get("folder_name") or "")
+        for item in folder.get("items", []):
+            if not isinstance(item, dict):
+                continue
+            entries.append(
+                {
+                    **item,
+                    "folder_name": folder_name,
+                }
+            )
+    return entries
 
 
 def write_network_recovery_map(*, queue_path: Path, output_path: Path) -> dict[str, Any]:
@@ -198,7 +243,20 @@ def restore_from_network_map(
         seen_targets.add(target_key)
 
         target_dimensions = _get_image_dimensions(target_path)
-        source_image = _download_image(candidate_url)
+        try:
+            source_image = _download_image(candidate_url)
+        except Exception as exc:
+            skipped += 1
+            results.append(
+                {
+                    "item_id": str(item.get("item_id") or ""),
+                    "status": "download_failed",
+                    "error": str(exc),
+                    "target_path": str(target_path),
+                    "candidate_url": candidate_url,
+                }
+            )
+            continue
         source_dimensions = {"width": int(source_image.shape[1]), "height": int(source_image.shape[0])}
         restore_safety, restore_reason = assess_dimension_relation(
             source_dimensions=source_dimensions,
@@ -229,11 +287,18 @@ def restore_from_network_map(
             results.append(result)
             continue
 
-        backup_path = backup_base / target_path.parent.name / target_path.name
-        backup_path.parent.mkdir(parents=True, exist_ok=True)
-        shutil.copyfile(target_path, backup_path)
-        _write_downloaded_image(target_path, source_image)
-        _refresh_eagle_sidecars(target_path)
+        try:
+            backup_path = backup_base / target_path.parent.name / target_path.name
+            backup_path.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(target_path, backup_path)
+            _write_downloaded_image(target_path, source_image)
+            _refresh_eagle_sidecars(target_path)
+        except Exception as exc:
+            skipped += 1
+            result["status"] = "restore_failed"
+            result["error"] = str(exc)
+            results.append(result)
+            continue
         restored += 1
         result["status"] = "restored"
         result["backup_path"] = str(backup_path)

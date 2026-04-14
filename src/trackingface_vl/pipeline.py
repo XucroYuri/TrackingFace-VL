@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
-from typing import Any
+from typing import Any, Callable
 
 import cv2
 import numpy as np
@@ -12,8 +12,8 @@ from trackingface_vl.config import AppConfig
 from trackingface_vl.decision import decide_batch_action
 from trackingface_vl.eagle_client import EagleClient
 from trackingface_vl.image_io import read_image, write_image
-from trackingface_vl.manifest import load_run_manifest, write_jsonl_manifest, write_run_manifest
-from trackingface_vl.models import AnalysisRecord, EagleItem, FaceFinding, WatermarkFinding
+from trackingface_vl.manifest import RUN_SCHEMA_VERSION, load_run_manifest, write_jsonl_manifest, write_run_manifest
+from trackingface_vl.models import AnalysisRecord, DecisionExplanation, EagleItem, FaceFinding, WatermarkFinding
 from trackingface_vl.vision.analyzer import merge_face_findings
 from trackingface_vl.vision.face_analysis import InsightFaceAnalyzer
 from trackingface_vl.vision.ollama_client import OllamaVisionClient
@@ -84,21 +84,52 @@ def analyze_eagle_items(
     limit: int | None = None,
 ) -> Path:
     eagle_client = build_eagle_client(config)
-    face_analyzer = build_face_analyzer()
-    vlm_client = build_vlm_client(config)
-    items = eagle_client.list_items(limit=limit or 100, folder_id=root_folder_id)
+    resolved_backend = resolve_vlm_backend(config)
+    items = eagle_client.list_items(limit=limit, folder_id=root_folder_id)
     if limit is not None:
         items = items[:limit]
+    cached_records = load_cached_records(output_root)
+    face_analyzer: Any | None = None
+    vlm_client: Any | None = None
+    cache_hits = 0
+    cache_misses = 0
 
-    records = [analyze_single_item(item, face_analyzer=face_analyzer, vlm_client=vlm_client) for item in items]
+    def get_vlm_client() -> Any:
+        nonlocal vlm_client
+        if vlm_client is None:
+            vlm_client = build_vlm_client(config)
+        return vlm_client
+
+    records: list[AnalysisRecord] = []
+    for item in items:
+        cached_record = find_cached_record(cached_records=cached_records, item=item)
+        if cached_record is not None:
+            records.append(cached_record)
+            cache_hits += 1
+            continue
+        cache_misses += 1
+        if face_analyzer is None:
+            face_analyzer = build_face_analyzer()
+        records.append(analyze_single_item(item, face_analyzer=face_analyzer, get_vlm_client=get_vlm_client))
 
     output_root.mkdir(parents=True, exist_ok=True)
     write_jsonl_manifest(output_root / "results.jsonl", records)
     manifest_path = output_root / "latest.json"
     write_run_manifest(
         manifest_path,
-        config={"root_folder_id": root_folder_id},
+        config={
+            "root_folder_id": root_folder_id,
+            "runtime": {
+                "vlm_backend": resolved_backend,
+                "ollama_model": config.ollama_model if resolved_backend == "ollama" else None,
+                "transformers_model": config.transformers_model if resolved_backend == "transformers" else None,
+            },
+        },
         records=records,
+        summary_metrics={
+            "cache_hits": cache_hits,
+            "cache_misses": cache_misses,
+        },
     )
     return manifest_path
 
@@ -107,7 +138,8 @@ def analyze_single_item(
     item: EagleItem,
     *,
     face_analyzer: Any,
-    vlm_client: Any,
+    vlm_client: Any | None = None,
+    get_vlm_client: Callable[[], Any] | None = None,
 ) -> AnalysisRecord:
     base_record = AnalysisRecord(
         item_id=item.item_id,
@@ -122,24 +154,15 @@ def analyze_single_item(
     )
     if not item.file_path:
         base_record.analysis_error = "missing Eagle file path"
-        decision = decide_batch_action(base_record)
-        base_record.decision = decision.action
-        base_record.target_folder = decision.target_folder
-        base_record.tags = decision.tags
-        base_record.annotation = build_annotation(base_record)
-        return base_record
+        return finalize_record(base_record)
 
     image_path = Path(item.file_path)
     try:
         image = read_image(image_path)
     except Exception:
         base_record.analysis_error = "unable to read image"
-        decision = decide_batch_action(base_record)
-        base_record.decision = decision.action
-        base_record.target_folder = decision.target_folder
-        base_record.tags = decision.tags
-        base_record.annotation = build_annotation(base_record)
-        return base_record
+        return finalize_record(base_record)
+    base_record.source_fingerprint = build_source_fingerprint(image_path, image=image)
 
     corner_mask, corner_boxes = detect_corner_watermarks(image)
     coverage_ratio = float(np.count_nonzero(corner_mask)) / float(max(1, image.shape[0] * image.shape[1]))
@@ -160,33 +183,34 @@ def analyze_single_item(
         coverage_ratio=coverage_ratio,
         centered=False,
     )
+    if watermark_status == "review":
+        base_record.warnings.append("watermark_review_required")
 
     try:
         detector_face = face_analyzer.analyze_image(image_path)
     except Exception:
         detector_face = FaceFinding(face_count=0, face_visible=False, face_occluded=False)
+        base_record.warnings.append("face_detector_unavailable")
 
     if detector_face.face_count > 0 and detector_face.face_visible and not detector_face.face_occluded:
         base_record.face = detector_face
         base_record.has_person = True
-        decision = decide_batch_action(base_record)
-        base_record.decision = decision.action
-        base_record.target_folder = decision.target_folder
-        base_record.tags = decision.tags
-        base_record.annotation = build_annotation(base_record)
-        return base_record
+        return finalize_record(base_record)
+
+    resolved_vlm_client = vlm_client
+    if resolved_vlm_client is None and get_vlm_client is not None:
+        resolved_vlm_client = get_vlm_client()
+    if resolved_vlm_client is None:
+        base_record.face = detector_face
+        base_record.analysis_error = "vlm unavailable: client not configured"
+        return finalize_record(base_record)
 
     try:
-        vlm_payload = vlm_client.analyze_image(image_path)
+        vlm_payload = resolved_vlm_client.analyze_image(image_path)
     except Exception as exc:
         base_record.face = detector_face
         base_record.analysis_error = f"vlm unavailable: {exc}"
-        decision = decide_batch_action(base_record)
-        base_record.decision = decision.action
-        base_record.target_folder = decision.target_folder
-        base_record.tags = decision.tags
-        base_record.annotation = build_annotation(base_record)
-        return base_record
+        return finalize_record(base_record)
 
     merged_face = merge_face_findings(detector_face, vlm_payload)
     if merged_face.face_count == 0 and bool(vlm_payload.get("face_visible")):
@@ -195,16 +219,18 @@ def analyze_single_item(
     base_record.has_person = bool(vlm_payload.get("has_person", merged_face.face_count > 0))
     base_record.content_summary = str(vlm_payload.get("content_summary") or "")
     base_record.body_description = str(vlm_payload.get("body_description") or "")
-    decision = decide_batch_action(base_record)
-    base_record.decision = decision.action
-    base_record.target_folder = decision.target_folder
-    base_record.tags = decision.tags
-    base_record.annotation = build_annotation(base_record)
-    return base_record
+    return finalize_record(base_record)
 
 
-def apply_manifest(*, config: AppConfig, manifest_path: Path, crop_assets: bool = False) -> dict[str, object]:
+def apply_manifest(
+    *,
+    config: AppConfig,
+    manifest_path: Path,
+    crop_assets: bool = False,
+    allow_warnings: bool = False,
+) -> dict[str, object]:
     payload = load_run_manifest(manifest_path)
+    validate_manifest_for_apply(payload=payload, allow_warnings=allow_warnings)
     root_folder_id = payload.get("config", {}).get("root_folder_id") if isinstance(payload.get("config"), dict) else None
     eagle_client = build_eagle_client(config)
     archive_folder_ids: dict[str, str] = {}
@@ -327,9 +353,183 @@ def _chunked(items: list[dict[str, str]], *, size: int) -> list[list[dict[str, s
     return [items[index:index + size] for index in range(0, len(items), size)]
 
 
+def load_cached_records(output_root: Path) -> dict[str, AnalysisRecord]:
+    manifest_path = output_root / "latest.json"
+    if not manifest_path.exists():
+        return {}
+    payload = load_run_manifest(manifest_path)
+    records: dict[str, AnalysisRecord] = {}
+    for item in payload.get("items", []):
+        if not isinstance(item, dict):
+            continue
+        item_id = str(item.get("item_id") or "")
+        if item_id:
+            records[item_id] = _analysis_record_from_payload(item)
+    return records
+
+
+def find_cached_record(*, cached_records: dict[str, AnalysisRecord], item: EagleItem) -> AnalysisRecord | None:
+    cached_record = cached_records.get(item.item_id)
+    if cached_record is None or not cached_record.source_fingerprint or cached_record.analysis_error:
+        return None
+    current_fingerprint = build_item_source_fingerprint(item)
+    if current_fingerprint is None:
+        return None
+    if all(
+        int(current_fingerprint.get(key) or 0) == int(cached_record.source_fingerprint.get(key) or 0)
+        for key in ("size_bytes", "modified_at_ns", "width", "height")
+    ):
+        cached_record.item_name = item.name
+        if item.file_path:
+            cached_record.file_path = item.file_path
+        cached_record.source_folder_ids = list(item.folders)
+        cached_record.source_fingerprint = current_fingerprint
+        return cached_record
+    return None
+
+
+def build_source_fingerprint(path: Path, *, image: np.ndarray | None = None) -> dict[str, object] | None:
+    if not path.exists():
+        return None
+    stat = path.stat()
+    width = 0
+    height = 0
+    resolved_image = image
+    if resolved_image is None:
+        try:
+            resolved_image = read_image(path)
+        except Exception:
+            resolved_image = None
+    if resolved_image is not None:
+        height, width = resolved_image.shape[:2]
+    return {
+        "size_bytes": int(stat.st_size),
+        "modified_at_ns": int(stat.st_mtime_ns),
+        "width": int(width),
+        "height": int(height),
+    }
+
+
+def build_item_source_fingerprint(item: EagleItem) -> dict[str, object] | None:
+    if not item.file_path:
+        return None
+    path = Path(item.file_path)
+    if not path.exists():
+        return None
+    stat = path.stat()
+    return {
+        "size_bytes": int(stat.st_size),
+        "modified_at_ns": int(stat.st_mtime_ns),
+        "width": int(item.width),
+        "height": int(item.height),
+    }
+
+
+def validate_manifest_for_apply(*, payload: dict[str, object], allow_warnings: bool) -> None:
+    schema_version = str(payload.get("schema_version") or "")
+    if schema_version and schema_version != RUN_SCHEMA_VERSION:
+        raise ValueError(
+            f"Refusing to apply manifest with schema_version={schema_version}; supported schema_version={RUN_SCHEMA_VERSION}"
+        )
+
+    for item in payload.get("items", []):
+        if not isinstance(item, dict):
+            continue
+        item_id = str(item.get("item_id") or "")
+        warnings = [str(value) for value in item.get("warnings", []) if isinstance(value, str)]
+        if warnings and not allow_warnings:
+            raise ValueError(
+                f"Refusing to apply manifest with warnings for item {item_id or '<unknown>'}; run review-queue or pass --allow-warnings"
+            )
+        if not source_fingerprint_matches_item(item):
+            raise ValueError(
+                f"Refusing to apply manifest because source fingerprint drift was detected for item {item_id or '<unknown>'}"
+            )
+
+
+def source_fingerprint_matches_item(item: dict[str, Any]) -> bool:
+    fingerprint = item.get("source_fingerprint")
+    if not isinstance(fingerprint, dict) or not fingerprint:
+        return True
+    file_path = Path(str(item.get("file_path") or ""))
+    current = build_source_fingerprint(file_path)
+    if current is None:
+        return False
+    return all(
+        int(current.get(key) or 0) == int(fingerprint.get(key) or 0)
+        for key in ("size_bytes", "modified_at_ns", "width", "height")
+    )
+
+
+def _analysis_record_from_payload(item: dict[str, Any]) -> AnalysisRecord:
+    face_payload = item.get("face") if isinstance(item.get("face"), dict) else {}
+    watermark_payload = item.get("watermark") if isinstance(item.get("watermark"), dict) else {}
+    explanation_payload = item.get("decision_explanation") if isinstance(item.get("decision_explanation"), dict) else {}
+    return AnalysisRecord(
+        item_id=str(item.get("item_id") or ""),
+        item_name=str(item.get("item_name") or "") or None,
+        file_path=str(item.get("file_path") or ""),
+        watermark=WatermarkFinding(
+            status=str(watermark_payload.get("status") or "none"),
+            crop_bounds=_coerce_crop_bounds(watermark_payload.get("crop_bounds")),
+            coverage_ratio=float(watermark_payload.get("coverage_ratio") or 0.0),
+            centered=bool(watermark_payload.get("centered", False)),
+        ),
+        face=FaceFinding(
+            face_count=int(face_payload.get("face_count") or 0),
+            face_visible=bool(face_payload.get("face_visible", False)),
+            face_occluded=bool(face_payload.get("face_occluded", False)),
+            age_range=str(face_payload.get("age_range") or "") or None,
+            gender_presentation=str(face_payload.get("gender_presentation") or "") or None,
+        ),
+        has_person=bool(item.get("has_person", False)),
+        content_summary=str(item.get("content_summary") or ""),
+        body_description=str(item.get("body_description") or ""),
+        source_folder_ids=[str(value) for value in item.get("source_folder_ids", []) if isinstance(value, str)],
+        decision=str(item.get("decision") or "") or None,
+        decision_reason=str(item.get("decision_reason") or "") or None,
+        decision_explanation=_coerce_explanation(explanation_payload),
+        target_folder=str(item.get("target_folder") or "") or None,
+        tags=[str(value) for value in item.get("tags", []) if isinstance(value, str)],
+        annotation=str(item.get("annotation") or "") or None,
+        analysis_error=str(item.get("analysis_error") or "") or None,
+        warnings=[str(value) for value in item.get("warnings", []) if isinstance(value, str)],
+        source_fingerprint=dict(item.get("source_fingerprint") or {}) or None,
+    )
+
+
+def _coerce_crop_bounds(value: Any) -> dict[str, int] | None:
+    if not isinstance(value, dict):
+        return None
+    return {key: int(raw) for key, raw in value.items() if key in {"x1", "y1", "x2", "y2"}}
+
+
+def _coerce_explanation(value: dict[str, Any]) -> DecisionExplanation | None:
+    summary = str(value.get("summary") or "")
+    if not summary:
+        return None
+    return DecisionExplanation(
+        summary=summary,
+        source=str(value.get("source") or "decision_engine"),
+        evidence=[str(entry) for entry in value.get("evidence", []) if isinstance(entry, str)],
+    )
+
+
+def finalize_record(record: AnalysisRecord) -> AnalysisRecord:
+    decision = decide_batch_action(record)
+    record.decision = decision.action
+    record.decision_reason = decision.reason
+    record.decision_explanation = decision.explanation
+    record.target_folder = decision.target_folder
+    record.tags = decision.tags
+    record.annotation = build_annotation(record)
+    return record
+
+
 def build_annotation(record: AnalysisRecord) -> str:
     segments = [
         f"decision={record.decision or 'unknown'}",
+        f"decision_reason={record.decision_reason or 'unknown'}",
         f"person={record.has_person}",
         f"face_visible={record.face.face_visible}",
         f"face_occluded={record.face.face_occluded}",
@@ -341,6 +541,8 @@ def build_annotation(record: AnalysisRecord) -> str:
         segments.append(f"summary={record.content_summary}")
     if record.analysis_error:
         segments.append(f"error={record.analysis_error}")
+    if record.warnings:
+        segments.append(f"warnings={','.join(record.warnings)}")
     return "; ".join(segments)
 
 

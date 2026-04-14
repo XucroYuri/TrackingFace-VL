@@ -56,11 +56,11 @@ class EagleClient:
         payload = self.call_tool("item_count", {"folders": [folder_id]})
         return int(payload.get("data", {}).get("count", 0))
 
-    def list_items(self, *, limit: int = 100, offset: int = 0, folder_id: str | None = None) -> list[EagleItem]:
+    def list_items(self, *, limit: int | None = 100, offset: int = 0, folder_id: str | None = None) -> list[EagleItem]:
         items: list[EagleItem] = []
         current_offset = offset
-        target_limit = max(limit, 0)
-        page_size = min(max(limit, 1), 100) if limit else 100
+        target_limit = 0 if limit is None else max(limit, 0)
+        page_size = min(max(limit, 1), 100) if limit not in {None, 0} else 100
 
         while target_limit == 0 or len(items) < target_limit:
             params: dict[str, object] = {"limit": page_size, "offset": current_offset, "fullDetails": True}

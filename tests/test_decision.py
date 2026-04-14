@@ -24,6 +24,9 @@ def test_occluded_face_is_archived() -> None:
     assert decision.action == "archive_occluded_face"
     assert decision.target_folder == "Face Occluded"
     assert "face:occluded" in decision.tags
+    assert decision.explanation is not None
+    assert decision.explanation.summary == "face is occluded"
+    assert "face_occluded" in decision.explanation.evidence
 
 
 def test_clear_face_is_kept() -> None:

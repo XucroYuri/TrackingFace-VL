@@ -14,20 +14,32 @@ from trackingface_vl.config import AppConfig
 def build_doctor_report(config: AppConfig | None = None) -> list[str]:
     runtime_config = config or AppConfig()
     return [
-        _probe_eagle(),
-        _probe_ollama(),
+        _probe_eagle(runtime_config),
+        _probe_ollama(runtime_config),
         _probe_insightface(),
         _probe_onnxruntime(),
         _probe_transformers(runtime_config),
     ]
 
 
-def _probe_eagle() -> str:
+def build_doctor_payload(config: AppConfig | None = None) -> dict[str, object]:
+    checks = [_parse_doctor_line(line) for line in build_doctor_report(config)]
+    ready_checks = sum(1 for check in checks if check["status"] == "ready")
+    return {
+        "summary": {
+            "total_checks": len(checks),
+            "ready_checks": ready_checks,
+        },
+        "checks": checks,
+    }
+
+
+def _probe_eagle(config: AppConfig) -> str:
     try:
         session = requests.Session()
         session.trust_env = False
         response = session.post(
-            "http://127.0.0.1:41596/api/tools/call",
+            f"{config.eagle_tool_url}/api/tools/call",
             json={"tool": "get_app_info", "params": {}},
             timeout=5,
         )
@@ -41,11 +53,11 @@ def _probe_eagle() -> str:
         return f"Eagle: unavailable ({exc})"
 
 
-def _probe_ollama() -> str:
+def _probe_ollama(config: AppConfig) -> str:
     try:
         session = requests.Session()
         session.trust_env = False
-        response = session.get("http://localhost:11434/api/tags", timeout=5)
+        response = session.get(f"{config.ollama_base_url}/api/tags", timeout=5)
         response.raise_for_status()
         payload: dict[str, Any] = response.json()
         models = payload.get("models", [])
@@ -158,3 +170,22 @@ def _resolve_report_backend(config: AppConfig, state: dict[str, Any]) -> str:
     if backend in {"transformers", "ollama"}:
         return backend
     return "transformers" if state.get("cuda_available") else "ollama"
+
+
+def _parse_doctor_line(line: str) -> dict[str, str]:
+    component, _, detail = line.partition(": ")
+    status = "unknown"
+    detail_text = detail
+    if detail.startswith("ready"):
+        status = "ready"
+    elif detail.startswith("unavailable"):
+        status = "unavailable"
+    elif detail.startswith("installed"):
+        status = "installed"
+    elif detail.startswith("CPU-only"):
+        status = "cpu_only"
+    return {
+        "component": component,
+        "status": status,
+        "detail": detail_text,
+    }

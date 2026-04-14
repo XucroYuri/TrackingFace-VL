@@ -135,6 +135,159 @@ def test_build_network_recovery_map_uses_metadata_urls_and_resolves_candidates(t
     assert item["candidate_url"] == "https://goddess247.com/wp-content/uploads/2023/08/foo-0000-5326295221.jpg"
 
 
+def test_build_network_recovery_map_accepts_recovery_cases_payload(tmp_path: Path, monkeypatch) -> None:
+    from trackingface_vl.network_recovery import build_network_recovery_map
+
+    item_dir = tmp_path / "library" / "images" / "ITEM1.info"
+    damaged_path = item_dir / "target.jpg"
+    _write_image(damaged_path, size=(1200, 1227))
+    (item_dir / "metadata.json").write_text(
+        json.dumps({"url": "https://goddess247.com/case-target/"}),
+        encoding="utf-8",
+    )
+
+    cases_path = tmp_path / "recovery-cases.json"
+    cases_path.write_text(
+        json.dumps(
+            {
+                "summary": {"total_cases": 1},
+                "cases": [
+                    {
+                        "item_id": "ITEM1",
+                        "item_name": "target",
+                        "folder_name": "Folder A",
+                        "file_path": str(damaged_path),
+                        "file_name": damaged_path.name,
+                        "source": "local",
+                        "recommended_action": "try_network_recovery",
+                    }
+                ],
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    monkeypatch.setattr(
+        "trackingface_vl.network_recovery.fetch_gallery_image_urls",
+        lambda url, session=None: ["https://goddess247.com/wp-content/uploads/2023/08/foo-0000.jpg"],
+    )
+
+    recovery_map = build_network_recovery_map(queue_path=cases_path)
+
+    assert recovery_map["summary"]["with_url"] == 1
+    assert recovery_map["summary"]["resolved"] == 1
+    assert recovery_map["items"][0]["item_id"] == "ITEM1"
+    assert recovery_map["items"][0]["match_status"] == "resolved"
+
+
+def test_build_network_recovery_map_accepts_merged_recovery_cases_payload(tmp_path: Path, monkeypatch) -> None:
+    from trackingface_vl.network_recovery import build_network_recovery_map
+
+    item_dir = tmp_path / "library" / "images" / "ITEM1.info"
+    damaged_path = item_dir / "target.jpg"
+    _write_image(damaged_path, size=(1200, 1227))
+    (item_dir / "metadata.json").write_text(
+        json.dumps({"url": "https://goddess247.com/case-target/"}),
+        encoding="utf-8",
+    )
+
+    cases_path = tmp_path / "recovery-cases.json"
+    cases_path.write_text(
+        json.dumps(
+            {
+                "summary": {"total_cases": 1},
+                "cases": [
+                    {
+                        "item_id": "ITEM1",
+                        "item_name": "target",
+                        "folder_name": "Folder A",
+                        "file_path": str(damaged_path),
+                        "file_name": damaged_path.name,
+                        "source": "local+network",
+                        "recommended_action": "manual_review",
+                        "local": {"status": "missing", "restore_safety": "missing", "reason": "missing_source"},
+                        "network": {"status": "unresolved", "reason": "network_unresolved", "candidate_url": ""},
+                    }
+                ],
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    monkeypatch.setattr(
+        "trackingface_vl.network_recovery.fetch_gallery_image_urls",
+        lambda url, session=None: ["https://goddess247.com/wp-content/uploads/2023/08/foo-0000.jpg"],
+    )
+
+    recovery_map = build_network_recovery_map(queue_path=cases_path)
+
+    assert recovery_map["summary"]["with_url"] == 1
+    assert recovery_map["summary"]["resolved"] == 1
+    assert recovery_map["items"][0]["item_id"] == "ITEM1"
+
+
+def test_build_network_recovery_map_skips_fetch_failures_per_item(tmp_path: Path, monkeypatch) -> None:
+    from trackingface_vl.network_recovery import build_network_recovery_map
+
+    item1_dir = tmp_path / "library" / "images" / "ITEM1.info"
+    item1_path = item1_dir / "target-1.jpg"
+    _write_image(item1_path, size=(1200, 1227))
+    (item1_dir / "metadata.json").write_text(json.dumps({"url": "https://goddess247.com/fail"}), encoding="utf-8")
+
+    item2_dir = tmp_path / "library" / "images" / "ITEM2.info"
+    item2_path = item2_dir / "target-2.jpg"
+    _write_image(item2_path, size=(1200, 1227))
+    (item2_dir / "metadata.json").write_text(json.dumps({"url": "https://goddess247.com/ok"}), encoding="utf-8")
+
+    cases_path = tmp_path / "recovery-cases.json"
+    cases_path.write_text(
+        json.dumps(
+            {
+                "summary": {"total_cases": 2},
+                "cases": [
+                    {
+                        "item_id": "ITEM1",
+                        "item_name": "target-1",
+                        "folder_name": "Folder A",
+                        "file_path": str(item1_path),
+                        "file_name": item1_path.name,
+                        "source": "local",
+                        "recommended_action": "try_network_recovery",
+                    },
+                    {
+                        "item_id": "ITEM2",
+                        "item_name": "target-2",
+                        "folder_name": "Folder B",
+                        "file_path": str(item2_path),
+                        "file_name": item2_path.name,
+                        "source": "local",
+                        "recommended_action": "try_network_recovery",
+                    },
+                ],
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    def fake_fetch(url: str, session=None) -> list[str]:
+        if url.endswith("/fail"):
+            raise RuntimeError("page offline")
+        return ["https://goddess247.com/wp-content/uploads/2023/08/foo-0002.jpg"]
+
+    monkeypatch.setattr("trackingface_vl.network_recovery.fetch_gallery_image_urls", fake_fetch)
+
+    recovery_map = build_network_recovery_map(queue_path=cases_path)
+
+    assert recovery_map["summary"]["with_url"] == 2
+    assert recovery_map["summary"]["resolved"] == 1
+    assert recovery_map["summary"]["unresolved"] == 1
+    by_item = {item["item_id"]: item for item in recovery_map["items"]}
+    assert by_item["ITEM1"]["match_status"] == "unresolved"
+    assert by_item["ITEM1"]["match_strategy"] == "page_fetch_error"
+    assert "page offline" in by_item["ITEM1"]["error"]
+    assert by_item["ITEM2"]["match_status"] == "resolved"
+
+
 def test_restore_from_network_map_downloads_and_updates_metadata(tmp_path: Path, monkeypatch) -> None:
     from trackingface_vl.network_recovery import restore_from_network_map
 
@@ -198,6 +351,64 @@ def test_restore_from_network_map_downloads_and_updates_metadata(tmp_path: Path,
     assert len(backups) == 1
 
 
+def test_restore_from_network_map_skips_failed_download_and_continues(tmp_path: Path, monkeypatch) -> None:
+    from trackingface_vl.network_recovery import restore_from_network_map
+
+    item1_dir = tmp_path / "library" / "images" / "ITEM1.info"
+    bad_path = item1_dir / "bad.jpg"
+    _write_image(bad_path, size=(1200, 1000))
+
+    item2_dir = tmp_path / "library" / "images" / "ITEM2.info"
+    good_path = item2_dir / "good.jpg"
+    _write_image(good_path, size=(1200, 1000))
+
+    recovery_map_path = tmp_path / "network-recovery-map.json"
+    recovery_map_path.write_text(
+        json.dumps(
+            {
+                "summary": {"resolved": 2, "with_url": 2, "without_url": 0, "unresolved": 0},
+                "items": [
+                    {
+                        "item_id": "ITEM1",
+                        "file_path": str(bad_path),
+                        "page_url": "https://goddess247.com/bad",
+                        "match_status": "resolved",
+                        "match_strategy": "network_tail_token",
+                        "candidate_url": "https://example.com/bad.jpg",
+                    },
+                    {
+                        "item_id": "ITEM2",
+                        "file_path": str(good_path),
+                        "page_url": "https://goddess247.com/good",
+                        "match_status": "resolved",
+                        "match_strategy": "network_tail_token",
+                        "candidate_url": "https://example.com/good.jpg",
+                    },
+                ],
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    def fake_download(url: str):
+        if url.endswith("bad.jpg"):
+            raise ValueError("decode failed")
+        return np.full((1800, 1200, 3), 255, dtype=np.uint8)
+
+    monkeypatch.setattr("trackingface_vl.network_recovery._download_image", fake_download)
+
+    result = restore_from_network_map(
+        network_recovery_map_path=recovery_map_path,
+        execute=False,
+    )
+
+    assert result["planned"] == 1
+    assert result["skipped"] == 1
+    statuses = {entry["item_id"]: entry["status"] for entry in result["results"]}
+    assert statuses["ITEM1"] == "download_failed"
+    assert statuses["ITEM2"] == "planned"
+
+
 def test_network_recovery_commands_write_outputs(tmp_path: Path, monkeypatch) -> None:
     item_dir = tmp_path / "library" / "images" / "ITEM1.info"
     damaged_path = item_dir / "target.jpg"
@@ -250,3 +461,55 @@ def test_network_recovery_commands_write_outputs(tmp_path: Path, monkeypatch) ->
 
     assert result.exit_code == 0
     assert output_path.exists()
+
+
+def test_network_recovery_command_accepts_recovery_cases_path(tmp_path: Path, monkeypatch) -> None:
+    item_dir = tmp_path / "library" / "images" / "ITEM1.info"
+    damaged_path = item_dir / "target.jpg"
+    _write_image(damaged_path, size=(1200, 1000))
+    (item_dir / "metadata.json").write_text(
+        json.dumps({"url": "https://goddess247.com/foo"}),
+        encoding="utf-8",
+    )
+    cases_path = tmp_path / "recovery-cases.json"
+    cases_path.write_text(
+        json.dumps(
+            {
+                "summary": {"total_cases": 1},
+                "cases": [
+                    {
+                        "item_id": "ITEM1",
+                        "item_name": "target",
+                        "folder_name": "Folder A",
+                        "file_path": str(damaged_path),
+                        "file_name": damaged_path.name,
+                        "source": "local",
+                        "recommended_action": "try_network_recovery",
+                    }
+                ],
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    monkeypatch.setattr(
+        "trackingface_vl.network_recovery.fetch_gallery_image_urls",
+        lambda url, session=None: ["https://goddess247.com/wp-content/uploads/2023/08/foo-0000.jpg"],
+    )
+
+    runner = CliRunner()
+    output_path = tmp_path / "network-recovery-map.json"
+    result = runner.invoke(
+        app,
+        [
+            "network-recovery-map",
+            "--recovery-cases-path",
+            str(cases_path),
+            "--output-path",
+            str(output_path),
+        ],
+    )
+
+    assert result.exit_code == 0
+    payload = json.loads(output_path.read_text(encoding="utf-8"))
+    assert payload["summary"]["resolved"] == 1

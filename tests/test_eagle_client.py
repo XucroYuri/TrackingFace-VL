@@ -75,6 +75,61 @@ def test_list_items_paginates_until_image_results_are_collected(tmp_path: Path, 
     assert items[0].item_id == "IMAGE1"
 
 
+def test_list_items_without_limit_collects_all_pages(tmp_path: Path, monkeypatch) -> None:
+    library_path = tmp_path / "demo.library"
+    client = EagleClient(base_url="http://localhost:41595", library_path=library_path)
+    first_page = [
+        {
+            "id": f"IMAGE-{index}",
+            "name": f"image-{index}",
+            "ext": "jpg",
+            "width": 100,
+            "height": 100,
+            "tags": [],
+            "folders": [],
+            "filePath": f"image-{index}.jpg",
+        }
+        for index in range(100)
+    ]
+    second_page = [
+        {
+            "id": "IMAGE-100",
+            "name": "image-100",
+            "ext": "jpg",
+            "width": 100,
+            "height": 100,
+            "tags": [],
+            "folders": [],
+            "filePath": "image-100.jpg",
+        },
+        {
+            "id": "IMAGE-101",
+            "name": "image-101",
+            "ext": "jpg",
+            "width": 100,
+            "height": 100,
+            "tags": [],
+            "folders": [],
+            "filePath": "image-101.jpg",
+        },
+    ]
+    responses = iter(
+        [
+            {"success": True, "data": first_page},
+            {"success": True, "data": second_page},
+            {"success": True, "data": []},
+        ]
+    )
+
+    monkeypatch.setattr(EagleClient, "call_tool", lambda self, tool, params: next(responses))
+
+    items = client.list_items(limit=None)
+
+    assert len(items) == 102
+    assert items[0].item_id == "IMAGE-0"
+    assert items[-1].item_id == "IMAGE-101"
+
+
 def test_ensure_child_folder_uses_native_folder_list(tmp_path: Path, monkeypatch) -> None:
     library_path = tmp_path / "demo.library"
     client = EagleClient(base_url="http://localhost:41595", library_path=library_path)

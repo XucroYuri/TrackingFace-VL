@@ -4,6 +4,16 @@ from dataclasses import asdict, dataclass, field
 
 
 @dataclass(slots=True)
+class DecisionExplanation:
+    summary: str
+    source: str = "decision_engine"
+    evidence: list[str] = field(default_factory=list)
+
+    def to_dict(self) -> dict[str, object]:
+        return asdict(self)
+
+
+@dataclass(slots=True)
 class FaceFinding:
     face_count: int
     face_visible: bool
@@ -21,9 +31,13 @@ class BatchDecision:
     reason: str
     target_folder: str = "Needs Review"
     tags: list[str] = field(default_factory=list)
+    explanation: DecisionExplanation | None = None
 
     def to_dict(self) -> dict[str, object]:
-        return asdict(self)
+        payload = asdict(self)
+        if self.explanation is not None:
+            payload["explanation"] = self.explanation.to_dict()
+        return payload
 
 
 @dataclass(slots=True)
@@ -64,10 +78,14 @@ class AnalysisRecord:
     item_name: str | None = None
     source_folder_ids: list[str] = field(default_factory=list)
     decision: str | None = None
+    decision_reason: str | None = None
+    decision_explanation: DecisionExplanation | None = None
     target_folder: str | None = None
     tags: list[str] = field(default_factory=list)
     annotation: str | None = None
     analysis_error: str | None = None
+    warnings: list[str] = field(default_factory=list)
+    source_fingerprint: dict[str, object] | None = None
 
     def to_dict(self) -> dict[str, object]:
         return {
@@ -81,8 +99,12 @@ class AnalysisRecord:
             "body_description": self.body_description,
             "source_folder_ids": list(self.source_folder_ids),
             "decision": self.decision,
+            "decision_reason": self.decision_reason,
+            "decision_explanation": self.decision_explanation.to_dict() if self.decision_explanation else None,
             "target_folder": self.target_folder,
             "tags": list(self.tags),
             "annotation": self.annotation,
             "analysis_error": self.analysis_error,
+            "warnings": list(self.warnings),
+            "source_fingerprint": dict(self.source_fingerprint) if self.source_fingerprint else None,
         }

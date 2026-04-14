@@ -8,6 +8,7 @@ from pathlib import Path
 from typing import Any, Callable
 
 from trackingface_vl.config import AppConfig
+from trackingface_vl.manifest import load_run_manifest
 from trackingface_vl.pipeline import analyze_eagle_items, apply_manifest, build_eagle_client
 
 
@@ -99,6 +100,7 @@ def process_tree(
     folder_ids: list[str] | None = None,
     limit_folders: int | None = None,
     crop_assets: bool = False,
+    allow_warnings: bool = False,
     eagle_client: Any | None = None,
     analyze_fn: Callable[..., Path] = analyze_eagle_items,
     apply_fn: Callable[..., dict[str, object]] = apply_manifest,
@@ -136,6 +138,9 @@ def process_tree(
 
     completed = 0
     failed = 0
+    processed_items = 0
+    cache_hits = 0
+    cache_misses = 0
     for target in targets:
         entry = state["folders"][target.folder_id]
         if entry.get("status") in COMPLETED_SKIP_STATUSES:
@@ -158,7 +163,9 @@ def process_tree(
                 config=config,
                 manifest_path=manifest_path,
                 crop_assets=crop_assets,
+                allow_warnings=allow_warnings,
             )
+            manifest_summary = _load_manifest_summary(manifest_path)
         except Exception as exc:
             entry["status"] = "failed"
             entry["error"] = str(exc)
@@ -174,6 +181,9 @@ def process_tree(
         entry["manifest_path"] = str(manifest_path)
         save_tree_state(state_path, state)
         completed += 1
+        processed_items += int(manifest_summary.get("total") or 0)
+        cache_hits += int(manifest_summary.get("cache_hits") or 0)
+        cache_misses += int(manifest_summary.get("cache_misses") or 0)
         if release_resources:
             release_fn()
         if cooldown_seconds > 0:
@@ -183,6 +193,9 @@ def process_tree(
         "total": len(targets),
         "completed": completed,
         "failed": failed,
+        "processed_items": processed_items,
+        "cache_hits": cache_hits,
+        "cache_misses": cache_misses,
         "state_path": str(state_path),
     }
 
@@ -257,6 +270,14 @@ def _run_health_check(
 def _default_health_check(client: Any) -> None:
     client.get_app_info()
     client.list_folders()
+
+
+def _load_manifest_summary(path: Path) -> dict[str, object]:
+    payload = load_run_manifest(path)
+    summary = payload.get("summary")
+    if isinstance(summary, dict):
+        return summary
+    return {}
 
 
 def _release_runtime_resources() -> None:

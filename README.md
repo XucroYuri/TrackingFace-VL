@@ -44,6 +44,16 @@ python -m venv .venv
 .\.venv\Scripts\python.exe -m pip install -e .[dev]
 ```
 
+Optional: store reusable defaults in a JSON config file and pass it with `--config-path` to `doctor`, `analyze`, `apply`, or `process-tree`.
+
+```json
+{
+  "vlm_backend": "transformers",
+  "transformers_model": "HuggingFaceTB/SmolVLM2-2.2B-Instruct",
+  "runtime_root": "runtime"
+}
+```
+
 Notes:
 
 - On Windows, `python-certifi-win32` is installed to let `huggingface_hub` use the system certificate store.
@@ -54,6 +64,12 @@ Notes:
 
 ```powershell
 .\.venv\Scripts\trackingface-vl.exe doctor
+```
+
+Structured output for automation:
+
+```powershell
+.\.venv\Scripts\trackingface-vl.exe doctor --json
 ```
 
 This verifies:
@@ -78,6 +94,8 @@ Analyze a specific Eagle folder:
 .\.venv\Scripts\trackingface-vl.exe analyze --output-root runtime\runs\folder-a --folder-id <EAGLE_FOLDER_ID>
 ```
 
+If you omit `--limit`, `analyze` now paginates through the full folder or library instead of silently capping the run at 100 items.
+
 Useful options:
 
 - `--vlm-backend transformers|ollama|auto`
@@ -89,6 +107,44 @@ Output:
 
 - `results.jsonl`
 - `latest.json`
+
+The run manifest now includes:
+
+- `schema_version`
+- `run_id`
+- `generated_at`
+- runtime backend metadata under `config.runtime`
+- summary-level `cache_hits` and `cache_misses`
+- per-item `decision_reason`, `decision_explanation`, and `warnings`
+
+Build a review queue from an existing manifest:
+
+```powershell
+.\.venv\Scripts\trackingface-vl.exe review-queue --manifest-path runtime\runs\session-001\latest.json
+```
+
+Build an audit summary from an existing manifest:
+
+```powershell
+.\.venv\Scripts\trackingface-vl.exe eval --manifest-path runtime\runs\session-001\latest.json
+```
+
+Compare two manifests from different runs:
+
+```powershell
+.\.venv\Scripts\trackingface-vl.exe compare-runs --baseline-path runtime\runs\session-001\latest.json --candidate-path runtime\runs\session-002\latest.json
+```
+
+The generated `run-diff.json` now carries source-run provenance (`baseline_run_id`, `baseline_generated_at`, `candidate_run_id`, `candidate_generated_at`) in addition to the item-level diffs.
+
+Replay an existing manifest through the current decision engine without touching Eagle:
+
+```powershell
+.\.venv\Scripts\trackingface-vl.exe replay-manifest --manifest-path runtime\runs\session-001\latest.json
+```
+
+When rerunning `analyze` into an existing output directory, the tool now reuses cached item results whose `source_fingerprint` still matches the current asset on disk.
+Those cache hits and misses are surfaced in `latest.json -> summary`.
 
 ## Apply
 
@@ -119,6 +175,7 @@ Useful options:
 
 - `--folder-id <EAGLE_FOLDER_ID>` to restrict the run to one or more known folders
 - `--limit-folders <N>` to cap discovery for a validation batch
+- `--allow-warnings` to let the apply stage proceed on warning-bearing manifests instead of failing the folder closed
 - `--cooldown-seconds <SECONDS>` to pause between folders and reduce sustained CPU / VRAM pressure
 - `--release-resources` to run `gc.collect()` and best-effort CUDA cache cleanup after each folder
 
@@ -137,6 +194,7 @@ Runtime output:
 
 - `state.json` with `pending/running/completed/failed` folder status for resume support
 - `folders/<folder-id>/latest.json` per processed Eagle folder
+- CLI summary includes `items`, `cache_hits`, and `cache_misses` for the processed batch
 - destructive cropping applies in place to the original asset when `--crop-assets` is enabled
 
 ## Incident Recovery
@@ -177,6 +235,12 @@ Build a recovery mapping from the incident report to source candidates:
 .\.venv\Scripts\trackingface-vl.exe recovery-map --incident-report-path runtime\runs\character-reference-full-safe\incident-report.json --source-index-path runtime\runs\character-reference-full-safe\source-index.json --output-path runtime\runs\character-reference-full-safe\recovery-map.json
 ```
 
+Merge local and network recovery outputs into one case list:
+
+```powershell
+.\.venv\Scripts\trackingface-vl.exe recovery-cases --recovery-map-path runtime\runs\character-reference-full-safe\recovery-map.json --network-recovery-map-path runtime\runs\character-reference-full-safe\network-recovery-map.json --output-path runtime\runs\character-reference-full-safe\recovery-cases.json
+```
+
 Preview or execute restoration from a recovery map:
 
 ```powershell
@@ -200,7 +264,7 @@ Important:
 Build a URL-backed recovery map from unresolved items that still keep an external page URL in Eagle metadata:
 
 ```powershell
-.\.venv\Scripts\trackingface-vl.exe network-recovery-map --manual-review-path runtime\runs\character-reference-full-safe\manual-review-queue.json --output-path runtime\runs\character-reference-full-safe\network-recovery-map.json
+.\.venv\Scripts\trackingface-vl.exe network-recovery-map --recovery-cases-path runtime\runs\character-reference-full-safe\recovery-cases.json --output-path runtime\runs\character-reference-full-safe\network-recovery-map.json
 ```
 
 Restore assets from the network recovery map:
@@ -213,7 +277,8 @@ Restore assets from the network recovery map:
 Important:
 
 - current network recovery support is intentionally narrow and only targets direct image galleries from `goddess247.com`
-- `network-recovery-map` reads Eagle `metadata.json` and uses the stored `url` field as the source page
+- `network-recovery-map` accepts either the legacy `--manual-review-path` payload or the newer `--recovery-cases-path` payload
+- it reads Eagle `metadata.json` and uses the stored `url` field as the source page
 - candidate matching is attempted in this order:
   - tail-token matching for filenames like `... 0006 1820854237.jpg`
   - sequence matching for filenames like `... 0001.jpg`
