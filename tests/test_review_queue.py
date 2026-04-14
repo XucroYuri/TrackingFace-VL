@@ -5,6 +5,7 @@ def test_review_queue_collects_items_with_warnings_and_errors() -> None:
     manifest = {
         "schema_version": "2.0",
         "run_id": "run-123",
+        "generated_at": "2026-04-14T03:00:00+08:00",
         "items": [
             {
                 "item_id": "ITEM-1",
@@ -27,7 +28,11 @@ def test_review_queue_collects_items_with_warnings_and_errors() -> None:
 
     queue = build_review_queue(manifest=manifest)
 
-    assert queue["run_id"] == "run-123"
+    assert queue["schema_version"]
+    assert queue["run_id"]
+    assert queue["generated_at"]
+    assert queue["provenance"]["source_manifest_run_id"] == "run-123"
+    assert queue["provenance"]["source_manifest_generated_at"] == "2026-04-14T03:00:00+08:00"
     assert queue["summary"]["total_cases"] == 1
     assert queue["summary"]["reason_counts"]["analysis_error"] == 1
     assert queue["summary"]["reason_counts"]["warning:watermark_review_required"] == 1

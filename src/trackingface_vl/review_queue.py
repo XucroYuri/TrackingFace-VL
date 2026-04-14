@@ -5,6 +5,8 @@ from collections import Counter
 from pathlib import Path
 from typing import Any
 
+from trackingface_vl.artifact_metadata import build_artifact_metadata, compact_mapping
+
 
 def build_review_queue(*, manifest: dict[str, object]) -> dict[str, object]:
     items: list[dict[str, object]] = []
@@ -30,8 +32,16 @@ def build_review_queue(*, manifest: dict[str, object]) -> dict[str, object]:
         )
 
     return {
-        "schema_version": manifest.get("schema_version"),
-        "run_id": manifest.get("run_id"),
+        **build_artifact_metadata(
+            prefix="review-queue",
+            provenance=compact_mapping(
+                {
+                    "source_manifest_run_id": str(manifest.get("run_id") or "") or None,
+                    "source_manifest_generated_at": str(manifest.get("generated_at") or "") or None,
+                    "source_manifest_schema_version": str(manifest.get("schema_version") or "") or None,
+                }
+            ),
+        ),
         "summary": {
             "total_cases": len(items),
             "reason_counts": dict(reason_counts),

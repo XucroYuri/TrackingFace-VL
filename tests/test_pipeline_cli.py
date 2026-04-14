@@ -820,6 +820,7 @@ def test_review_queue_command_writes_output(tmp_path: Path) -> None:
             {
                 "schema_version": "2.0",
                 "run_id": "run-123",
+                "generated_at": "2026-04-14T03:00:00+08:00",
                 "items": [
                     {
                         "item_id": "ITEM-1",
@@ -850,6 +851,10 @@ def test_review_queue_command_writes_output(tmp_path: Path) -> None:
 
     assert result.exit_code == 0
     payload = json.loads(output_path.read_text(encoding="utf-8"))
+    assert payload["schema_version"]
+    assert payload["run_id"]
+    assert payload["generated_at"]
+    assert payload["provenance"]["source_manifest_run_id"] == "run-123"
     assert payload["summary"]["total_cases"] == 1
     assert payload["items"][0]["item_id"] == "ITEM-1"
 
@@ -861,6 +866,7 @@ def test_eval_command_writes_report(tmp_path: Path) -> None:
             {
                 "schema_version": "2.0",
                 "run_id": "run-123",
+                "generated_at": "2026-04-14T03:00:00+08:00",
                 "config": {"runtime": {"vlm_backend": "transformers"}},
                 "items": [
                     {
@@ -896,9 +902,11 @@ def test_eval_command_writes_report(tmp_path: Path) -> None:
 
     assert result.exit_code == 0
     payload = json.loads(output_path.read_text(encoding="utf-8"))
+    assert payload["schema_version"]
     assert payload["summary"]["total_items"] == 2
     assert payload["summary"]["analysis_error_count"] == 1
     assert payload["runtime"]["vlm_backend"] == "transformers"
+    assert payload["provenance"]["source_manifest_run_id"] == "run-123"
 
 
 def test_eval_command_reads_real_analyze_manifest(tmp_path: Path, monkeypatch) -> None:
@@ -968,8 +976,10 @@ def test_eval_command_reads_real_analyze_manifest(tmp_path: Path, monkeypatch) -
 
     assert eval_result.exit_code == 0
     payload = json.loads(report_path.read_text(encoding="utf-8"))
-    assert payload["schema_version"] == "2.0"
+    assert payload["schema_version"]
     assert payload["run_id"]
+    assert payload["generated_at"]
+    assert payload["provenance"]["source_manifest_run_id"]
     assert payload["runtime"]["vlm_backend"] == "transformers"
     assert payload["summary"]["total_items"] == 1
 
@@ -1023,6 +1033,9 @@ def test_compare_runs_command_writes_diff(tmp_path: Path) -> None:
 
     assert result.exit_code == 0
     payload = json.loads(output_path.read_text(encoding="utf-8"))
+    assert payload["schema_version"]
+    assert payload["run_id"]
+    assert payload["generated_at"]
     assert payload["summary"]["added_item_ids"] == ["ITEM-3"]
     assert payload["summary"]["removed_item_ids"] == ["ITEM-2"]
     assert payload["summary"]["changed_decisions"][0]["item_id"] == "ITEM-1"

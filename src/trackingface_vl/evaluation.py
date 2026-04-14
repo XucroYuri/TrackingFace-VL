@@ -3,6 +3,8 @@ from __future__ import annotations
 from collections import Counter
 from typing import Any
 
+from trackingface_vl.artifact_metadata import build_artifact_metadata, compact_mapping
+
 
 def build_eval_report(*, manifest: dict[str, object]) -> dict[str, object]:
     items = [item for item in manifest.get("items", []) if isinstance(item, dict)]
@@ -18,8 +20,16 @@ def build_eval_report(*, manifest: dict[str, object]) -> dict[str, object]:
             runtime = dict(runtime_payload)
 
     return {
-        "schema_version": manifest.get("schema_version"),
-        "run_id": manifest.get("run_id"),
+        **build_artifact_metadata(
+            prefix="eval-report",
+            provenance=compact_mapping(
+                {
+                    "source_manifest_run_id": str(manifest.get("run_id") or "") or None,
+                    "source_manifest_generated_at": str(manifest.get("generated_at") or "") or None,
+                    "source_manifest_schema_version": str(manifest.get("schema_version") or "") or None,
+                }
+            ),
+        ),
         "summary": {
             "total_items": len(items),
             "decision_counts": dict(decisions),
@@ -88,6 +98,19 @@ def build_run_diff(*, baseline: dict[str, object], candidate: dict[str, object])
             unchanged_count += 1
 
     return {
+        **build_artifact_metadata(
+            prefix="run-diff",
+            provenance=compact_mapping(
+                {
+                    "baseline_run_id": str(baseline.get("run_id") or "") or None,
+                    "baseline_generated_at": str(baseline.get("generated_at") or "") or None,
+                    "baseline_schema_version": str(baseline.get("schema_version") or "") or None,
+                    "candidate_run_id": str(candidate.get("run_id") or "") or None,
+                    "candidate_generated_at": str(candidate.get("generated_at") or "") or None,
+                    "candidate_schema_version": str(candidate.get("schema_version") or "") or None,
+                }
+            ),
+        ),
         "baseline_run_id": str(baseline.get("run_id") or "") or None,
         "baseline_generated_at": str(baseline.get("generated_at") or "") or None,
         "candidate_run_id": str(candidate.get("run_id") or "") or None,

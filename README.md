@@ -123,11 +123,15 @@ Build a review queue from an existing manifest:
 .\.venv\Scripts\trackingface-vl.exe review-queue --manifest-path runtime\runs\session-001\latest.json
 ```
 
+`review-queue.json` is now emitted as its own versioned artifact with artifact metadata plus provenance back to the source manifest.
+
 Build an audit summary from an existing manifest:
 
 ```powershell
 .\.venv\Scripts\trackingface-vl.exe eval --manifest-path runtime\runs\session-001\latest.json
 ```
+
+`eval-report.json` and `run-diff.json` are also versioned artifacts with their own `run_id` / `generated_at`, while preserving provenance to the source manifest or baseline/candidate runs.
 
 Compare two manifests from different runs:
 
