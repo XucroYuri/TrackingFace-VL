@@ -14,6 +14,9 @@ def _write_manifest(path: Path, *, items: list[dict], summary: dict | None = Non
     path.write_text(
         json.dumps(
             {
+                "schema_version": "2.0",
+                "run_id": f"run-{path.parent.name.lower()}",
+                "generated_at": "2026-04-14T04:30:00+08:00",
                 "config": {"root_folder_id": "ROOT"},
                 "summary": summary or {"total": len(items)},
                 "items": items,
@@ -76,6 +79,11 @@ def test_build_incident_report_detects_top_edge_crop_incidents(tmp_path: Path) -
 
     report = build_incident_report(run_root=run_root, state_path=state_path)
 
+    assert report["schema_version"]
+    assert report["run_id"]
+    assert report["generated_at"]
+    assert report["provenance"]["source_manifest_run_ids"] == ["run-a"]
+    assert report["provenance"]["source_manifest_schema_versions"] == ["2.0"]
     assert report["summary"]["manifest_folders"] == 1
     assert report["summary"]["crop_items"] == 2
     assert report["summary"]["affected_folders"] == 1
@@ -98,6 +106,9 @@ def test_build_recovery_queue_can_rewrite_tree_state(tmp_path: Path) -> None:
         },
     }
     report = {
+        "schema_version": "1.0",
+        "run_id": "incident-report-123",
+        "generated_at": "2026-04-14T05:00:00+08:00",
         "run_root": str(tmp_path / "run"),
         "summary": {"affected_folders": 1, "affected_items": 2},
         "folders": [
@@ -116,6 +127,11 @@ def test_build_recovery_queue_can_rewrite_tree_state(tmp_path: Path) -> None:
 
     queue, rewritten = build_recovery_queue(incident_report=report, state=state, rewrite_state=True)
 
+    assert queue["schema_version"]
+    assert queue["run_id"]
+    assert queue["generated_at"]
+    assert queue["provenance"]["incident_report_run_id"] == "incident-report-123"
+    assert queue["provenance"]["incident_report_generated_at"] == "2026-04-14T05:00:00+08:00"
     assert queue["summary"]["affected_completed_folders"] == 1
     assert queue["summary"]["pending_safe_folders"] == 1
     assert queue["summary"]["completed_safe_folders"] == 1
@@ -234,6 +250,9 @@ def test_incident_report_and_recovery_queue_commands_write_outputs(tmp_path: Pat
     )
     assert report_result.exit_code == 0
     assert report_path.exists()
+    report_payload = json.loads(report_path.read_text(encoding="utf-8"))
+    assert report_payload["schema_version"]
+    assert report_payload["run_id"]
 
     queue_result = runner.invoke(
         app,
@@ -250,5 +269,9 @@ def test_incident_report_and_recovery_queue_commands_write_outputs(tmp_path: Pat
     )
     assert queue_result.exit_code == 0
     assert queue_path.exists()
+    queue_payload = json.loads(queue_path.read_text(encoding="utf-8"))
+    assert queue_payload["schema_version"]
+    assert queue_payload["run_id"]
+    assert queue_payload["provenance"]["incident_report_run_id"] == report_payload["run_id"]
     rewritten = load_tree_state(state_path)
     assert rewritten["folders"]["A"]["status"] == "affected_completed"

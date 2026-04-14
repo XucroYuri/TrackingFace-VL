@@ -5,6 +5,8 @@ from collections import Counter
 from pathlib import Path
 from typing import Any
 
+from trackingface_vl.artifact_metadata import build_artifact_metadata, compact_mapping
+
 
 def build_recovery_cases(
     *,
@@ -18,6 +20,17 @@ def build_recovery_cases(
     action_counts = Counter(str(case.get("recommended_action") or "manual_review") for case in cases)
     source_counts = Counter(str(case.get("source") or "unknown") for case in cases)
     return {
+        **build_artifact_metadata(
+            prefix="recovery-cases",
+            provenance=compact_mapping(
+                {
+                    "recovery_map_run_id": str((recovery_map or {}).get("run_id") or "") or None,
+                    "recovery_map_generated_at": str((recovery_map or {}).get("generated_at") or "") or None,
+                    "network_recovery_map_run_id": str((network_recovery_map or {}).get("run_id") or "") or None,
+                    "network_recovery_map_generated_at": str((network_recovery_map or {}).get("generated_at") or "") or None,
+                }
+            ),
+        ),
         "summary": {
             "total_cases": len(cases),
             "action_counts": dict(action_counts),

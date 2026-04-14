@@ -12,6 +12,7 @@ import cv2
 import numpy as np
 import requests
 
+from trackingface_vl.artifact_metadata import build_artifact_metadata, compact_mapping
 from trackingface_vl.recovery_sources import _refresh_eagle_sidecars, assess_dimension_relation
 
 
@@ -144,6 +145,16 @@ def build_network_recovery_map(*, queue_path: Path) -> dict[str, Any]:
         )
 
     return {
+        **build_artifact_metadata(
+            prefix="network-recovery-map",
+            provenance=compact_mapping(
+                {
+                    "source_queue_run_id": str(payload.get("run_id") or "") or None,
+                    "source_queue_generated_at": str(payload.get("generated_at") or "") or None,
+                    "source_queue_schema_version": str(payload.get("schema_version") or "") or None,
+                }
+            ),
+        ),
         "summary": {
             "items": len(items),
             "with_url": with_url,

@@ -206,6 +206,7 @@ Generate a read-only incident report from an existing tree run:
 ```
 
 This writes `incident-report.json` under the run root and identifies destructive top-edge crop incidents without touching Eagle assets.
+The incident report is now a versioned artifact with its own `schema_version`, `run_id`, `generated_at`, and manifest provenance.
 
 Generate a recovery queue from the report:
 
@@ -218,6 +219,7 @@ Important:
 - `recovery-queue` is read-only unless `--rewrite-state` is enabled
 - `--rewrite-state` updates only the run `state.json`; it does not modify Eagle items or image pixels
 - before rewriting, the current `state.json` is backed up as `state.pre-recovery-<timestamp>.json`
+- `recovery-queue.json`, `recovery-cases.json`, and `network-recovery-map.json` are versioned artifacts with their own `run_id` plus upstream provenance when available
 - rewritten state uses:
   - `affected_completed` for already-processed folders that require asset recovery
   - `pending_safe` for folders that have not been processed yet and can be resumed safely

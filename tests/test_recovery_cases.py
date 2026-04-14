@@ -9,6 +9,8 @@ from trackingface_vl.recovery_cases import build_recovery_cases
 
 def test_build_recovery_cases_merges_local_and_network_maps() -> None:
     recovery_map = {
+        "run_id": "recovery-map-1",
+        "generated_at": "2026-04-14T05:10:00+08:00",
         "items": [
             {
                 "item_id": "ITEM-LOCAL-SAFE",
@@ -27,6 +29,8 @@ def test_build_recovery_cases_merges_local_and_network_maps() -> None:
         ]
     }
     network_map = {
+        "run_id": "network-map-1",
+        "generated_at": "2026-04-14T05:20:00+08:00",
         "items": [
             {
                 "item_id": "ITEM-NET-OK",
@@ -47,6 +51,11 @@ def test_build_recovery_cases_merges_local_and_network_maps() -> None:
 
     payload = build_recovery_cases(recovery_map=recovery_map, network_recovery_map=network_map)
 
+    assert payload["schema_version"]
+    assert payload["run_id"]
+    assert payload["generated_at"]
+    assert payload["provenance"]["recovery_map_run_id"] == "recovery-map-1"
+    assert payload["provenance"]["network_recovery_map_run_id"] == "network-map-1"
     assert payload["summary"]["total_cases"] == 4
     assert payload["summary"]["action_counts"]["restore_from_source"] == 1
     assert payload["summary"]["action_counts"]["try_network_recovery"] == 1
@@ -113,6 +122,8 @@ def test_recovery_cases_command_writes_combined_output(tmp_path: Path) -> None:
 
     assert result.exit_code == 0
     payload = json.loads(output_path.read_text(encoding="utf-8"))
+    assert payload["schema_version"]
+    assert payload["run_id"]
     assert payload["summary"]["total_cases"] == 2
     assert payload["summary"]["action_counts"]["restore_from_source"] == 1
     assert payload["summary"]["action_counts"]["restore_from_network"] == 1

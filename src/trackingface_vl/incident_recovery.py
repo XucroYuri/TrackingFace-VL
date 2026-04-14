@@ -7,6 +7,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any
 
+from trackingface_vl.artifact_metadata import build_artifact_metadata, compact_mapping
 from trackingface_vl.tree_processor import load_tree_state, save_tree_state
 
 
@@ -20,11 +21,19 @@ def build_incident_report(*, run_root: Path, state_path: Path | None = None) -> 
     affected_folders: list[dict[str, Any]] = []
     crop_items = 0
     manifest_folders = 0
+    manifest_run_ids: set[str] = set()
+    manifest_schema_versions: set[str] = set()
 
     manifests_root = run_root / "folders"
     for manifest_path in sorted(manifests_root.glob("*/latest.json")):
         manifest_folders += 1
         payload = json.loads(manifest_path.read_text(encoding="utf-8"))
+        manifest_run_id = str(payload.get("run_id") or "")
+        manifest_schema_version = str(payload.get("schema_version") or "")
+        if manifest_run_id:
+            manifest_run_ids.add(manifest_run_id)
+        if manifest_schema_version:
+            manifest_schema_versions.add(manifest_schema_version)
         folder_id = manifest_path.parent.name
         state_entry = folder_state.get(folder_id, {}) if isinstance(folder_state, dict) else {}
         folder_name = str(state_entry.get("folder_name") or folder_id)
@@ -69,8 +78,18 @@ def build_incident_report(*, run_root: Path, state_path: Path | None = None) -> 
 
     status_counts = _count_state_statuses(folder_state)
     safe_completed_folders = max(0, status_counts["completed_like"] - len(affected_folders))
+    metadata = build_artifact_metadata(
+        prefix="incident-report",
+        provenance=compact_mapping(
+            {
+                "source_manifest_run_ids": sorted(manifest_run_ids),
+                "source_manifest_schema_versions": sorted(manifest_schema_versions),
+                "root_folder_id": str(state.get("root_folder_id") or "") or None,
+            }
+        ),
+    )
     return {
-        "generated_at": _timestamp(),
+        **metadata,
         "run_root": str(run_root),
         "state_path": str(state_path) if state_path else None,
         "summary": {
@@ -181,7 +200,16 @@ def build_recovery_queue(
     ]
 
     queue = {
-        "generated_at": _timestamp(),
+        **build_artifact_metadata(
+            prefix="recovery-queue",
+            provenance=compact_mapping(
+                {
+                    "incident_report_run_id": str(incident_report.get("run_id") or "") or None,
+                    "incident_report_generated_at": str(incident_report.get("generated_at") or "") or None,
+                    "incident_report_schema_version": str(incident_report.get("schema_version") or "") or None,
+                }
+            ),
+        ),
         "run_root": str(incident_report.get("run_root") or ""),
         "summary": {
             "affected_completed_folders": len(folder_actions),

@@ -150,6 +150,9 @@ def test_build_network_recovery_map_accepts_recovery_cases_payload(tmp_path: Pat
     cases_path.write_text(
         json.dumps(
             {
+                "schema_version": "1.0",
+                "run_id": "recovery-cases-1",
+                "generated_at": "2026-04-14T05:30:00+08:00",
                 "summary": {"total_cases": 1},
                 "cases": [
                     {
@@ -174,6 +177,10 @@ def test_build_network_recovery_map_accepts_recovery_cases_payload(tmp_path: Pat
 
     recovery_map = build_network_recovery_map(queue_path=cases_path)
 
+    assert recovery_map["schema_version"]
+    assert recovery_map["run_id"]
+    assert recovery_map["generated_at"]
+    assert recovery_map["provenance"]["source_queue_run_id"] == "recovery-cases-1"
     assert recovery_map["summary"]["with_url"] == 1
     assert recovery_map["summary"]["resolved"] == 1
     assert recovery_map["items"][0]["item_id"] == "ITEM1"
@@ -461,6 +468,9 @@ def test_network_recovery_commands_write_outputs(tmp_path: Path, monkeypatch) ->
 
     assert result.exit_code == 0
     assert output_path.exists()
+    payload = json.loads(output_path.read_text(encoding="utf-8"))
+    assert payload["schema_version"]
+    assert payload["run_id"]
 
 
 def test_network_recovery_command_accepts_recovery_cases_path(tmp_path: Path, monkeypatch) -> None:
@@ -512,4 +522,6 @@ def test_network_recovery_command_accepts_recovery_cases_path(tmp_path: Path, mo
 
     assert result.exit_code == 0
     payload = json.loads(output_path.read_text(encoding="utf-8"))
+    assert payload["schema_version"]
+    assert payload["run_id"]
     assert payload["summary"]["resolved"] == 1
