@@ -8,6 +8,7 @@ from typing import Any
 
 import requests
 
+from trackingface_vl.artifact_metadata import build_artifact_metadata
 from trackingface_vl.config import AppConfig
 
 
@@ -26,6 +27,7 @@ def build_doctor_payload(config: AppConfig | None = None) -> dict[str, object]:
     checks = [_parse_doctor_line(line) for line in build_doctor_report(config)]
     ready_checks = sum(1 for check in checks if check["status"] == "ready")
     return {
+        **build_artifact_metadata(prefix="doctor-report"),
         "summary": {
             "total_checks": len(checks),
             "ready_checks": ready_checks,

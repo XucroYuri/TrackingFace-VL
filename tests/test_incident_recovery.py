@@ -5,7 +5,12 @@ from typer.testing import CliRunner
 
 from trackingface_vl.cli import app
 from trackingface_vl.config import AppConfig
-from trackingface_vl.incident_recovery import build_incident_report, build_recovery_queue, rewrite_tree_state_for_recovery
+from trackingface_vl.incident_recovery import (
+    build_incident_report,
+    build_recovery_queue,
+    reopen_recovery_state,
+    rewrite_tree_state_for_recovery,
+)
 from trackingface_vl.tree_processor import load_tree_state, process_tree, save_tree_state
 
 
@@ -198,6 +203,51 @@ def test_process_tree_skips_affected_completed_and_runs_pending_safe(tmp_path: P
     assert state["folders"]["B"]["status"] == "completed"
 
 
+def test_reopen_recovery_state_requeues_affected_completed_folders() -> None:
+    state = {
+        "root_folder_id": "ROOT",
+        "folders": {
+            "A": {
+                "folder_id": "A",
+                "folder_name": "Folder A",
+                "parent_folder_id": "ROOT",
+                "item_count": 2,
+                "status": "affected_completed",
+                "manifest_path": "a.json",
+                "error": None,
+                "incident_count": 2,
+                "recovery_status": "restore_required",
+            },
+            "B": {
+                "folder_id": "B",
+                "folder_name": "Folder B",
+                "parent_folder_id": "ROOT",
+                "item_count": 1,
+                "status": "completed_safe",
+                "manifest_path": "b.json",
+                "error": None,
+                "recovery_status": "verified_safe",
+            },
+        },
+    }
+
+    payload, rewritten = reopen_recovery_state(state=state, all_affected=True)
+
+    assert payload["schema_version"]
+    assert payload["run_id"]
+    assert payload["generated_at"]
+    assert payload["summary"]["requested_folders"] == 1
+    assert payload["summary"]["reopened_folders"] == 1
+    assert payload["summary"]["skipped_folders"] == 0
+    assert payload["reopened_folders"][0]["folder_id"] == "A"
+    assert payload["reopened_folders"][0]["previous_status"] == "affected_completed"
+    assert rewritten["folders"]["A"]["status"] == "pending_safe"
+    assert rewritten["folders"]["A"]["manifest_path"] is None
+    assert rewritten["folders"]["A"]["recovery_status"] == "restored_pending_reanalysis"
+    assert "incident_count" not in rewritten["folders"]["A"]
+    assert rewritten["folders"]["B"]["status"] == "completed_safe"
+
+
 def test_incident_report_and_recovery_queue_commands_write_outputs(tmp_path: Path) -> None:
     run_root = tmp_path / "run"
     state_path = run_root / "state.json"
@@ -275,3 +325,113 @@ def test_incident_report_and_recovery_queue_commands_write_outputs(tmp_path: Pat
     assert queue_payload["provenance"]["incident_report_run_id"] == report_payload["run_id"]
     rewritten = load_tree_state(state_path)
     assert rewritten["folders"]["A"]["status"] == "affected_completed"
+
+
+def test_reopen_recovery_command_rewrites_state_and_writes_artifact(tmp_path: Path) -> None:
+    state_path = tmp_path / "state.json"
+    save_tree_state(
+        state_path,
+        {
+            "root_folder_id": "ROOT",
+            "folders": {
+                "A": {
+                    "folder_id": "A",
+                    "folder_name": "Folder A",
+                    "parent_folder_id": "ROOT",
+                    "item_count": 1,
+                    "status": "affected_completed",
+                    "manifest_path": "a.json",
+                    "error": None,
+                    "incident_count": 1,
+                    "recovery_status": "restore_required",
+                }
+            },
+        },
+    )
+
+    runner = CliRunner()
+    output_path = tmp_path / "reopen-recovery.json"
+    result = runner.invoke(
+        app,
+        [
+            "reopen-recovery",
+            "--state-path",
+            str(state_path),
+            "--all-affected",
+            "--output-path",
+            str(output_path),
+        ],
+    )
+
+    assert result.exit_code == 0
+    assert output_path.exists()
+    payload = json.loads(output_path.read_text(encoding="utf-8"))
+    assert payload["schema_version"]
+    assert payload["run_id"]
+    assert payload["summary"]["reopened_folders"] == 1
+    assert Path(payload["state_backup_path"]).exists()
+    rewritten = load_tree_state(state_path)
+    assert rewritten["folders"]["A"]["status"] == "pending_safe"
+
+
+def test_reopen_recovery_command_rejects_output_path_equal_to_state_path(tmp_path: Path) -> None:
+    state_path = tmp_path / "state.json"
+    save_tree_state(
+        state_path,
+        {
+            "root_folder_id": "ROOT",
+            "folders": {
+                "A": {
+                    "folder_id": "A",
+                    "folder_name": "Folder A",
+                    "parent_folder_id": "ROOT",
+                    "item_count": 1,
+                    "status": "affected_completed",
+                    "manifest_path": "a.json",
+                    "error": None,
+                    "incident_count": 1,
+                    "recovery_status": "restore_required",
+                }
+            },
+        },
+    )
+    original_text = state_path.read_text(encoding="utf-8")
+
+    runner = CliRunner()
+    result = runner.invoke(
+        app,
+        [
+            "reopen-recovery",
+            "--state-path",
+            str(state_path),
+            "--all-affected",
+            "--output-path",
+            str(state_path),
+        ],
+    )
+
+    assert result.exit_code != 0
+    assert "must differ" in result.stdout
+    assert state_path.read_text(encoding="utf-8") == original_text
+
+
+def test_reopen_recovery_command_handles_missing_state_path(tmp_path: Path) -> None:
+    state_path = tmp_path / "missing-state.json"
+    output_path = tmp_path / "reopen-recovery.json"
+
+    runner = CliRunner()
+    result = runner.invoke(
+        app,
+        [
+            "reopen-recovery",
+            "--state-path",
+            str(state_path),
+            "--all-affected",
+            "--output-path",
+            str(output_path),
+        ],
+    )
+
+    assert result.exit_code != 0
+    assert "State file not found" in result.stdout
+    assert not output_path.exists()

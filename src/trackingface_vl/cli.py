@@ -6,7 +6,11 @@ import typer
 from trackingface_vl.config import AppConfig
 from trackingface_vl.doctor import build_doctor_payload, build_doctor_report
 from trackingface_vl.evaluation import build_eval_report, build_run_diff
-from trackingface_vl.incident_recovery import write_incident_report, write_recovery_queue
+from trackingface_vl.incident_recovery import (
+    write_incident_report,
+    write_recovery_queue,
+    write_reopen_recovery_state,
+)
 from trackingface_vl.network_recovery import restore_from_network_map, write_network_recovery_map
 from trackingface_vl.pipeline import analyze_eagle_items, apply_manifest
 from trackingface_vl.recovery_sources import restore_from_recovery_map, write_recovery_map, write_source_index
@@ -206,6 +210,36 @@ def recovery_queue_command(
         "Recovery queue written "
         f"affected_folders={queue.get('summary', {}).get('affected_completed_folders', 0)} "
         f"affected_items={queue.get('summary', {}).get('affected_items', 0)} "
+        f"path={resolved_output}"
+    )
+
+
+@app.command("reopen-recovery")
+def reopen_recovery_command(
+    state_path: str = typer.Option(..., "--state-path"),
+    output_path: str | None = typer.Option(None, "--output-path"),
+    folder_ids: list[str] = typer.Option([], "--folder-id"),
+    all_affected: bool = typer.Option(False, "--all-affected"),
+) -> None:
+    if not folder_ids and not all_affected:
+        typer.echo("Pass --folder-id or --all-affected to reopen recovery state")
+        raise typer.Exit(code=1)
+    resolved_state_path = Path(state_path)
+    resolved_output = Path(output_path) if output_path else resolved_state_path.with_name("reopen-recovery.json")
+    try:
+        payload = write_reopen_recovery_state(
+            state_path=resolved_state_path,
+            output_path=resolved_output,
+            folder_ids=folder_ids,
+            all_affected=all_affected,
+        )
+    except ValueError as exc:
+        typer.echo(str(exc))
+        raise typer.Exit(code=1)
+    typer.echo(
+        "Recovery reopen written "
+        f"reopened={payload.get('summary', {}).get('reopened_folders', 0)} "
+        f"skipped={payload.get('summary', {}).get('skipped_folders', 0)} "
         f"path={resolved_output}"
     )
 

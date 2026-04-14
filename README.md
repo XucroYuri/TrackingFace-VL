@@ -72,6 +72,8 @@ Structured output for automation:
 .\.venv\Scripts\trackingface-vl.exe doctor --json
 ```
 
+`doctor --json` now emits a versioned health artifact with its own `schema_version`, `run_id`, and `generated_at` so it can be archived or compared across machines and runs.
+
 This verifies:
 
 - Eagle tool server connectivity
@@ -228,6 +230,19 @@ Important:
   - `affected_completed` for already-processed folders that require asset recovery
   - `pending_safe` for folders that have not been processed yet and can be resumed safely
   - `completed_safe` for completed folders without detected crop incidents
+
+After you restore damaged assets, reopen affected folders for reanalysis:
+
+```powershell
+.\.venv\Scripts\trackingface-vl.exe reopen-recovery --state-path runtime\runs\character-reference-full-safe\state.json --all-affected
+```
+
+Important:
+
+- `reopen-recovery` rewrites `affected_completed` folders back to `pending_safe`
+- the command creates a `state.pre-reopen-<timestamp>.json` backup before modifying `state.json`
+- use `--folder-id <EAGLE_FOLDER_ID>` to reopen only specific restored folders instead of all affected folders
+- the command also writes a versioned `reopen-recovery.json` audit artifact by default
 
 Index candidate source directories for original assets:
 

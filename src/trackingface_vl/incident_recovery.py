@@ -224,6 +224,108 @@ def build_recovery_queue(
     return queue, rewritten_state
 
 
+def reopen_recovery_state(
+    *,
+    state: dict[str, Any],
+    folder_ids: list[str] | None = None,
+    all_affected: bool = False,
+) -> tuple[dict[str, Any], dict[str, Any]]:
+    rewritten = copy.deepcopy(state)
+    folder_entries = rewritten.get("folders", {})
+    if not isinstance(folder_entries, dict):
+        folder_entries = {}
+        rewritten["folders"] = folder_entries
+
+    requested_ids = _select_reopen_targets(
+        folder_entries=folder_entries,
+        folder_ids=folder_ids,
+        all_affected=all_affected,
+    )
+    reopened_folders: list[dict[str, Any]] = []
+    skipped_folders: list[dict[str, Any]] = []
+
+    for folder_id in requested_ids:
+        entry = folder_entries.get(folder_id)
+        if not isinstance(entry, dict):
+            skipped_folders.append(
+                {
+                    "folder_id": folder_id,
+                    "reason": "missing_folder",
+                }
+            )
+            continue
+
+        previous_status = str(entry.get("status") or "")
+        if previous_status != "affected_completed":
+            skipped_folders.append(
+                {
+                    "folder_id": folder_id,
+                    "folder_name": str(entry.get("folder_name") or folder_id),
+                    "reason": f"status_not_reopenable:{previous_status or 'unknown'}",
+                }
+            )
+            continue
+
+        entry["status"] = "pending_safe"
+        entry["manifest_path"] = None
+        entry["error"] = None
+        entry["recovery_status"] = "restored_pending_reanalysis"
+        entry.pop("incident_count", None)
+        reopened_folders.append(
+            {
+                "folder_id": folder_id,
+                "folder_name": str(entry.get("folder_name") or folder_id),
+                "previous_status": previous_status,
+                "next_status": "pending_safe",
+            }
+        )
+
+    payload = {
+        **build_artifact_metadata(
+            prefix="reopen-recovery",
+            provenance=compact_mapping(
+                {
+                    "root_folder_id": str(state.get("root_folder_id") or "") or None,
+                }
+            ),
+        ),
+        "summary": {
+            "requested_folders": len(requested_ids),
+            "reopened_folders": len(reopened_folders),
+            "skipped_folders": len(skipped_folders),
+        },
+        "reopened_folders": reopened_folders,
+        "skipped_folders": skipped_folders,
+    }
+    return payload, rewritten
+
+
+def write_reopen_recovery_state(
+    *,
+    state_path: Path,
+    output_path: Path,
+    folder_ids: list[str] | None = None,
+    all_affected: bool = False,
+) -> dict[str, Any]:
+    if not state_path.exists():
+        raise ValueError(f"State file not found: {state_path}")
+    if state_path.resolve() == output_path.resolve():
+        raise ValueError("--output-path must differ from --state-path for reopen-recovery")
+    state = load_tree_state(state_path)
+    payload, rewritten_state = reopen_recovery_state(
+        state=state,
+        folder_ids=folder_ids,
+        all_affected=all_affected,
+    )
+    backup_path = state_path.parent / f"{state_path.stem}.pre-reopen-{_timestamp_for_filename()}{state_path.suffix}"
+    shutil.copyfile(state_path, backup_path)
+    save_tree_state(state_path, rewritten_state)
+    payload["state_path"] = str(state_path)
+    payload["state_backup_path"] = str(backup_path)
+    _write_json(output_path, payload)
+    return payload
+
+
 def write_incident_report(*, run_root: Path, state_path: Path | None, output_path: Path) -> dict[str, Any]:
     report = build_incident_report(run_root=run_root, state_path=state_path)
     _write_json(output_path, report)
@@ -252,6 +354,24 @@ def write_recovery_queue(
         queue["state_path"] = str(state_path)
     _write_json(output_path, queue)
     return queue
+
+
+def _select_reopen_targets(
+    *,
+    folder_entries: dict[str, Any],
+    folder_ids: list[str] | None,
+    all_affected: bool,
+) -> list[str]:
+    requested_ids = [folder_id for folder_id in folder_ids or [] if folder_id]
+    if requested_ids:
+        return requested_ids
+    if all_affected:
+        return [
+            folder_id
+            for folder_id, entry in folder_entries.items()
+            if isinstance(entry, dict) and str(entry.get("status") or "") == "affected_completed"
+        ]
+    return []
 
 
 def _classify_crop_incident(crop_bounds: Any) -> list[str]:

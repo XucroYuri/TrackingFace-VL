@@ -130,6 +130,9 @@ def test_build_doctor_payload_returns_structured_rows(monkeypatch) -> None:
 
     payload = doctor.build_doctor_payload(AppConfig())
 
+    assert payload["schema_version"]
+    assert payload["run_id"]
+    assert payload["generated_at"]
     assert payload["summary"]["total_checks"] == 2
     assert payload["summary"]["ready_checks"] == 1
     assert payload["checks"][0]["component"] == "Eagle"
@@ -142,6 +145,9 @@ def test_doctor_command_supports_json_output(monkeypatch) -> None:
         doctor,
         "build_doctor_payload",
         lambda config=None: {
+            "schema_version": "1.0",
+            "run_id": "doctor-report-1",
+            "generated_at": "2026-04-14T14:30:00+08:00",
             "summary": {"total_checks": 1, "ready_checks": 1},
             "checks": [{"component": "Eagle", "status": "ready", "detail": "ok"}],
         },
@@ -151,4 +157,5 @@ def test_doctor_command_supports_json_output(monkeypatch) -> None:
     result = runner.invoke(app, ["doctor", "--json"])
 
     assert result.exit_code == 0
+    assert '"schema_version":"1.0"' in result.stdout.replace(" ", "")
     assert '"component":"Eagle"' in result.stdout.replace(" ", "")
