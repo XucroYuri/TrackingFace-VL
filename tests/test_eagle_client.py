@@ -195,3 +195,19 @@ def test_count_items_uses_item_count_tool(tmp_path: Path, monkeypatch) -> None:
     count = client.count_items("ROOT")
 
     assert count == 12
+
+
+def test_move_to_trash_uses_native_api(tmp_path: Path, monkeypatch) -> None:
+    library_path = tmp_path / "demo.library"
+    client = EagleClient(base_url="http://localhost:41595", library_path=library_path)
+    calls: list[tuple[str, dict[str, object]]] = []
+
+    monkeypatch.setattr(
+        EagleClient,
+        "_post",
+        lambda self, path, body: calls.append((path, body)) or {"status": "success", "data": body},
+    )
+
+    client.move_to_trash(ids=["ITEM1", "ITEM2"])
+
+    assert calls == [("/api/item/moveToTrash", {"itemIds": ["ITEM1", "ITEM2"]})]

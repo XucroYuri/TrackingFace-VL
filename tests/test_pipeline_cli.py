@@ -343,3 +343,36 @@ def test_process_tree_command_invokes_tree_processor(tmp_path: Path, monkeypatch
 
     assert result.exit_code == 0
     assert calls == [("ROOT", tmp_path, ("A",), 2, True, 3.0, True)]
+
+
+def test_cleanup_folder_command_invokes_folder_cleanup(tmp_path: Path, monkeypatch) -> None:
+    calls: list[tuple[str, Path]] = []
+
+    def fake_cleanup_eagle_folder(
+        *,
+        root_folder_id: str,
+        output_root: Path,
+        eagle_client=None,
+        face_analyzer=None,
+        vlm_client=None,
+        config=None,
+    ) -> dict[str, object]:
+        calls.append((root_folder_id, output_root))
+        return {"total": 1, "trashed": 0, "trashed_after_crop_recheck": 0, "cropped": 0, "kept": 1}
+
+    monkeypatch.setattr("trackingface_vl.cli.cleanup_eagle_folder", fake_cleanup_eagle_folder)
+
+    runner = CliRunner()
+    result = runner.invoke(
+        app,
+        [
+            "cleanup-folder",
+            "--root-folder-id",
+            "ROOT",
+            "--output-root",
+            str(tmp_path),
+        ],
+    )
+
+    assert result.exit_code == 0
+    assert calls == [("ROOT", tmp_path)]

@@ -207,6 +207,11 @@ class EagleClient:
     def refresh_thumbnail(self, *, item_id: str) -> None:
         self._post("/api/item/refreshThumbnail", {"id": item_id})
 
+    def move_to_trash(self, *, ids: list[str]) -> None:
+        if not ids:
+            return
+        self._post("/api/item/moveToTrash", {"itemIds": ids})
+
     def get_item_info(self, item_id: str) -> dict[str, Any]:
         payload = self._get("/api/item/info", params={"id": item_id})
         return payload.get("data", {})

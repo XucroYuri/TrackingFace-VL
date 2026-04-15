@@ -4,6 +4,7 @@ import typer
 
 from trackingface_vl.config import AppConfig
 from trackingface_vl.doctor import build_doctor_report
+from trackingface_vl.folder_cleanup import cleanup_eagle_folder
 from trackingface_vl.incident_recovery import write_incident_report, write_recovery_queue
 from trackingface_vl.network_recovery import restore_from_network_map, write_network_recovery_map
 from trackingface_vl.pipeline import analyze_eagle_items, apply_manifest
@@ -236,4 +237,23 @@ def process_tree_command(
         f"total={summary.get('total', 0)} "
         f"completed={summary.get('completed', 0)} "
         f"failed={summary.get('failed', 0)}"
+    )
+
+
+@app.command("cleanup-folder")
+def cleanup_folder_command(
+    root_folder_id: str = typer.Option(..., "--root-folder-id"),
+    output_root: str = typer.Option("runtime/folder-cleanup", "--output-root"),
+) -> None:
+    summary = cleanup_eagle_folder(
+        root_folder_id=root_folder_id,
+        output_root=Path(output_root),
+    )
+    typer.echo(
+        "Cleanup summary "
+        f"total={summary.get('total', 0)} "
+        f"trashed={summary.get('trashed', 0)} "
+        f"trashed_after_crop_recheck={summary.get('trashed_after_crop_recheck', 0)} "
+        f"cropped={summary.get('cropped', 0)} "
+        f"kept={summary.get('kept', 0)}"
     )
