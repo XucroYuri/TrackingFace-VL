@@ -17,3 +17,4 @@ class AppConfig:
     transformers_device: str = "cuda"
     transformers_max_new_tokens: int = 192
     runtime_root: Path = Path("runtime")
+    transformers_model_store: Path = Path("runtime/models/transformers-vlm")

@@ -93,6 +93,15 @@ def test_resolve_vlm_backend_prefers_transformers_when_gpu_is_available(monkeypa
     assert resolve_vlm_backend(config) == "transformers"
 
 
+def test_transformers_backend_state_reports_cache_path(monkeypatch) -> None:
+    monkeypatch.setenv("HF_HUB_CACHE", "/tmp/hf-cache")
+
+    state = transformers_backend_state()
+
+    if state["available"]:
+        assert state["hf_hub_cache"] == "/tmp/hf-cache"
+
+
 def test_analyze_single_item_skips_vlm_when_detector_confident_clear_face(tmp_path: Path) -> None:
     image_path = tmp_path / "demo.jpg"
     image = np.full((64, 64, 3), 255, dtype=np.uint8)

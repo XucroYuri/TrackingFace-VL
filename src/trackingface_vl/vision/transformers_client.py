@@ -4,6 +4,11 @@ import os
 from pathlib import Path
 from typing import Any
 
+from trackingface_vl.model_store import (
+    download_model_repo,
+    resolve_model_store_dir,
+    using_project_model_store,
+)
 from trackingface_vl.vision.ollama_client import DEFAULT_VLM_PROMPT, extract_json_object
 
 
@@ -13,11 +18,13 @@ class TransformersVisionClient:
         *,
         model: str = "HuggingFaceTB/SmolVLM2-2.2B-Instruct",
         endpoint: str | None = None,
+        model_store_dir: Path | str = Path("runtime/models/transformers-vlm"),
         device: str = "cuda",
         max_new_tokens: int = 192,
     ) -> None:
         self.model_name = model
         self.endpoint = endpoint
+        self.model_store_dir = resolve_model_store_dir(model_store_dir)
         self.device_preference = device
         self.max_new_tokens = max_new_tokens
         self._processor: Any | None = None
@@ -63,12 +70,6 @@ class TransformersVisionClient:
         if self._model is not None and self._processor is not None:
             return self._processor, self._model, self._torch, self._device, self._dtype
 
-        if self.endpoint:
-            os.environ["HF_ENDPOINT"] = self.endpoint
-        os.environ.setdefault("HF_HUB_DISABLE_PROGRESS_BARS", "1")
-        os.environ.setdefault("HF_HUB_DISABLE_SYMLINKS_WARNING", "1")
-        os.environ.setdefault("TRANSFORMERS_NO_ADVISORY_WARNINGS", "1")
-
         try:
             from huggingface_hub import snapshot_download
             from huggingface_hub.utils import disable_progress_bars as disable_hf_progress_bars
@@ -93,14 +94,19 @@ class TransformersVisionClient:
         else:
             dtype = torch.float32
         model_path = self._resolve_model_path(snapshot_download)
-        processor = AutoProcessor.from_pretrained(model_path, trust_remote_code=True, local_files_only=True)
-        model = AutoModelForImageTextToText.from_pretrained(
-            model_path,
-            trust_remote_code=True,
-            dtype=dtype,
-            low_cpu_mem_usage=True,
-            local_files_only=True,
-        )
+        with using_project_model_store(self.model_store_dir, endpoint=self.endpoint):
+            processor = AutoProcessor.from_pretrained(
+                model_path,
+                trust_remote_code=True,
+                local_files_only=True,
+            )
+            model = AutoModelForImageTextToText.from_pretrained(
+                model_path,
+                trust_remote_code=True,
+                dtype=dtype,
+                low_cpu_mem_usage=True,
+                local_files_only=True,
+            )
         model.to(device)
         model.eval()
 
@@ -120,7 +126,14 @@ class TransformersVisionClient:
             self._model_path = str(candidate)
             return self._model_path
 
-        self._model_path = snapshot_download(repo_id=self.model_name)
+        self._model_path = str(
+            download_model_repo(
+                repo_id=self.model_name,
+                model_store_dir=self.model_store_dir,
+                endpoint=self.endpoint,
+                snapshot_download=snapshot_download,
+            )
+        )
         return self._model_path
 
 
@@ -133,6 +146,7 @@ def transformers_backend_state() -> dict[str, Any]:
     return {
         "available": True,
         "endpoint": os.environ.get("HF_ENDPOINT"),
+        "hf_hub_cache": os.environ.get("HF_HUB_CACHE") or os.environ.get("HUGGINGFACE_HUB_CACHE"),
         "cuda_available": bool(torch.cuda.is_available()),
         "device_count": int(torch.cuda.device_count()),
         "device_name": torch.cuda.get_device_name(0) if torch.cuda.is_available() else None,

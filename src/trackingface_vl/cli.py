@@ -34,6 +34,7 @@ def analyze_command(
     ollama_model: str | None = typer.Option(None, "--ollama-model"),
     transformers_model: str | None = typer.Option(None, "--transformers-model"),
     transformers_endpoint: str | None = typer.Option(None, "--transformers-endpoint"),
+    transformers_model_store: str | None = typer.Option(None, "--transformers-model-store"),
 ) -> None:
     config = AppConfig()
     if vlm_backend:
@@ -44,6 +45,8 @@ def analyze_command(
         config.transformers_model = transformers_model
     if transformers_endpoint:
         config.transformers_endpoint = transformers_endpoint
+    if transformers_model_store:
+        config.transformers_model_store = Path(transformers_model_store)
     manifest_path = analyze_eagle_items(
         config=config,
         output_root=Path(output_root),

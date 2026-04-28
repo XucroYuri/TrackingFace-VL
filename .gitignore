@@ -8,3 +8,7 @@ reports/
 dist/
 build/
 *.egg-info/
+
+# Model store
+model_store.py
+test_model_store.py

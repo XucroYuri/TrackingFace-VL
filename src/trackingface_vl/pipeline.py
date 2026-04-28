@@ -55,6 +55,7 @@ def build_transformers_client(config: AppConfig) -> TransformersVisionClient:
     return TransformersVisionClient(
         model=config.transformers_model,
         endpoint=config.transformers_endpoint,
+        model_store_dir=config.transformers_model_store,
         device=config.transformers_device,
         max_new_tokens=config.transformers_max_new_tokens,
     )

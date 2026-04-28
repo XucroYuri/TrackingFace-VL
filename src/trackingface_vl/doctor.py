@@ -148,7 +148,7 @@ def _probe_transformers(config: AppConfig) -> str:
     if state.get("cuda_available"):
         return (
             "Transformers VLM: ready "
-            f"(backend={backend}, device={state.get('device_name')}, bf16={state.get('bf16_supported')}, endpoint={config.transformers_endpoint})"
+            f"(backend={backend}, device={state.get('device_name')}, bf16={state.get('bf16_supported')}, endpoint={config.transformers_endpoint}, model_store={config.transformers_model_store})"
         )
     return f"Transformers VLM: CPU-only (backend={backend})"
 
