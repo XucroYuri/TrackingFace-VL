@@ -229,3 +229,8 @@ Important:
 - preferred VLM model: `HuggingFaceTB/SmolVLM2-2.2B-Instruct`
 - Hugging Face endpoint: `https://hf-mirror.com`
 - Ollama fallback model: `minicpm-v:latest`
+
+## Star History
+
+[![Star History Chart](https://api.star-history.com/svg?repos=XucroYuri/TrackingFace-VL&type=Date)](https://star-history.com/#XucroYuri/TrackingFace-VL&Date)
+
