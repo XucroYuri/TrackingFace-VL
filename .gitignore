@@ -12,3 +12,10 @@ build/
 # Model store
 model_store.py
 test_model_store.py
+
+# AI agent config
+.claude/
+!.claude/settings.json
+.omc/
+!.omc/skills/
+!.omc/skills/*.md
